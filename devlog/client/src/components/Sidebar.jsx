@@ -3,7 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 
 const NAV = [
-  { icon: 'dashboard',       label: 'Dashboard', to: '/dashboard' },
+  { icon: 'dashboard',       label: 'Dashboard', to: '/dashboard', end: true },
   { icon: 'folder_open',     label: 'Projects',  to: '/projects' },
   { icon: 'assignment_late', label: 'My Issues', to: '/my-issues' },
   { icon: 'group',           label: 'Team',      to: '/team' },
@@ -56,10 +56,11 @@ export default function Sidebar({ onNewIssue }) {
 
       {/* Nav */}
       <nav style={{ flex: 1, padding: '0 8px' }}>
-        {NAV.map(({ icon, label, to }) => (
+        {NAV.map(({ icon, label, to, end }) => (
           <NavLink
             key={to}
             to={to}
+            end={end}
             className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
           >
             <span className="material-symbols-outlined ms-sm">{icon}</span>

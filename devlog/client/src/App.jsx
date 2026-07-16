@@ -7,6 +7,8 @@ import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import Board from './pages/Board';
 import Team from './pages/Team';
+import Projects from './pages/Projects';
+import MyIssues from './pages/MyIssues';
 
 function AppRoutes() {
   return (
@@ -16,9 +18,8 @@ function AppRoutes() {
         <Route path="/register" element={<Register />} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/projects/:id/board" element={<ProtectedRoute><Board /></ProtectedRoute>} />
-        {/* Stubs for sidebar nav links */}
-        <Route path="/projects"  element={<ProtectedRoute><Navigate to="/dashboard" replace /></ProtectedRoute>} />
-        <Route path="/my-issues" element={<ProtectedRoute><Navigate to="/dashboard" replace /></ProtectedRoute>} />
+        <Route path="/projects"  element={<ProtectedRoute><Projects /></ProtectedRoute>} />
+        <Route path="/my-issues" element={<ProtectedRoute><MyIssues /></ProtectedRoute>} />
         <Route path="/team"      element={<ProtectedRoute><Team /></ProtectedRoute>} />
         <Route path="*"          element={<Navigate to="/dashboard" replace />} />
       </Routes>
