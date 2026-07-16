@@ -9,11 +9,15 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
+  // Restore session from sessionStorage on mount (per-tab)
   const fetchMe = useCallback(async () => {
+    const token = sessionStorage.getItem('token');
+    if (!token) { setLoading(false); return; }
     try {
       const { data } = await api.get('/auth/me');
       setUser(data.user);
     } catch {
+      sessionStorage.removeItem('token');
       setUser(null);
     } finally {
       setLoading(false);
@@ -26,6 +30,7 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     const handler = () => {
+      sessionStorage.removeItem('token');
       setUser(null);
       navigate('/login');
     };
@@ -35,18 +40,21 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     const { data } = await api.post('/auth/login', { email, password });
+    sessionStorage.setItem('token', data.token);
     setUser(data.user);
     return data.user;
   };
 
   const register = async (name, email, password, role) => {
     const { data } = await api.post('/auth/register', { name, email, password, role });
+    sessionStorage.setItem('token', data.token);
     setUser(data.user);
     return data.user;
   };
 
   const logout = async () => {
     await api.post('/auth/logout');
+    sessionStorage.removeItem('token');
     setUser(null);
     navigate('/login');
   };

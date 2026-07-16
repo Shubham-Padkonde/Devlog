@@ -19,7 +19,10 @@ export function SocketProvider({ children }) {
       return;
     }
 
-    const s = io(import.meta.env.VITE_API_URL || '/', { withCredentials: true });
+    const token = sessionStorage.getItem('token');
+    const s = io(import.meta.env.VITE_API_URL || '/', {
+      auth: { token },
+    });
     socketRef.current = s;
     setSocket(s);
 

@@ -6,14 +6,6 @@ const verifyToken = require('../middleware/verifyToken');
 const signToken = (id) =>
   jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: '7d' });
 
-const isProd = process.env.NODE_ENV === 'production';
-const cookieOpts = {
-  httpOnly: true,
-  secure: isProd,
-  sameSite: isProd ? 'none' : 'lax',
-  maxAge: 7 * 24 * 60 * 60 * 1000,
-};
-
 // POST /api/auth/register
 router.post('/register', async (req, res) => {
   try {
@@ -26,8 +18,7 @@ router.post('/register', async (req, res) => {
 
     const user = await User.create({ name, email, password, role });
     const token = signToken(user._id);
-    res.cookie('token', token, cookieOpts);
-    res.status(201).json({ user: user.toPublic() });
+    res.status(201).json({ token, user: user.toPublic() });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -45,8 +36,7 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ message: 'Invalid credentials' });
 
     const token = signToken(user._id);
-    res.cookie('token', token, cookieOpts);
-    res.json({ user: user.toPublic() });
+    res.json({ token, user: user.toPublic() });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -54,7 +44,6 @@ router.post('/login', async (req, res) => {
 
 // POST /api/auth/logout
 router.post('/logout', (_req, res) => {
-  res.clearCookie('token');
   res.json({ message: 'Logged out' });
 });
 
