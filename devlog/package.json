@@ -1,14 +1,15 @@
 {
   "name": "devlog",
-  "version": "1.0.0",
-  "description": "DevLog — Full-stack MERN issue tracker",
+  "private": true,
+  "version": "2.0.0",
+  "engines": { "node": ">=24" },
   "scripts": {
-    "dev:server": "cd server && npm run dev",
-    "dev:client": "cd client && npm run dev",
-    "seed": "cd server && npm run seed",
-    "install:all": "cd server && npm install && cd ../client && npm install"
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "test": "npm --prefix server test",
+    "demo": "npm run build && npm --prefix server run demo",
+    "install:all": "npm --prefix server ci && npm --prefix client ci"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC"
 }
