@@ -33,7 +33,6 @@ export default function App() {
       ) : !user ? (
         <Auth
           register={pathname === '/register'}
-          key={pathname}
           demo={auth.data.demo}
           returnTo={isAuth ? '/' : pathname + search}
         />

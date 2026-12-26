@@ -25,10 +25,6 @@
   bottom: 30%;
   background: #dbd4f3 url('/twilight.webp') center top / 100% 100% no-repeat;
 }
-.starlight {
-  transform: translateX(calc(var(--drift, 0px) * -0.35));
-  transition: transform 1.6s ease-out;
-}
 .moon {
   position: absolute;
   top: 17%;
@@ -80,8 +76,6 @@
   /* Align the low sun in the panorama with the card on wide screens. */
   background: url('/range.webp') right bottom / 184% 100% no-repeat;
   mask-image: linear-gradient(transparent, black 23%);
-  transform: translateX(var(--drift, 0px));
-  transition: transform 1.2s ease-out;
 }
 [data-theme='dark'] .twilight {
   background: #514875;
@@ -136,8 +130,7 @@
   background: #ffffffed;
   border: 1px solid #ffffffd9;
   box-shadow: 0 22px 78px #211b5233, 0 4px 12px #251c4f0f;
-  backdrop-filter: blur(24px);
-  animation: arrive 540ms cubic-bezier(0.17, 0.79, 0.26, 1) both;
+  cursor: auto;
 }
 [data-theme='dark'] .auth form {
   background: linear-gradient(150deg, #26253dee, #171724f5);
@@ -210,18 +203,30 @@
 .auth .primary:is(:hover, :focus-visible) svg {
   transform: translateX(4px);
 }
-@keyframes arrive {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
+.sky-lens {
+  display: none;
 }
-
-@media (hover: hover) and (pointer: fine) {
-  .twilight {
-    transition: filter 480ms ease;
-    clip-path: inset(0);
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .auth {
+    cursor: url('/sky-pointer.svg') 3 2, auto;
   }
-  .auth:has(form:hover, form:focus-within) .twilight {
-    filter: blur(3px) saturate(1.08);
+  /* Only composite the small patch directly beneath the pointer. */
+  .sky-lens {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 120px;
+    height: 120px;
+    pointer-events: none;
+    opacity: 0;
+    mask-image: radial-gradient(closest-side, black 25%, transparent);
+    backdrop-filter: blur(5px);
+    background: #eee6ff26;
+    will-change: transform;
+  }
+  .sky-lens[data-visible] {
+    opacity: 1;
   }
 }
 @media (max-aspect-ratio: 4/3) {
@@ -262,9 +267,5 @@
 @media (prefers-reduced-motion: reduce) {
   .sky-toggle {
     display: none;
-  }
-  .starlight,
-  .ridge {
-    transform: none;
   }
 }

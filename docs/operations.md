@@ -76,6 +76,17 @@ Run `npm --prefix server run worker` with MongoDB Database Tools installed, or u
 
 Regularly restore an archive with mongorestore into an empty isolated instance. For example, use `mongorestore --gzip --archive=FILE --nsFrom='devlog.*' --nsTo='restore_check.*'` against a dedicated local recovery server. Check collection counts, memberships, sequence and issue ordering. Verify sign-in and a complete board flow before accepting the recovery. Keep recovery output and archives outside the repository.
 
-### Temporary public preview
+### Persistent storage on the public Render service
 
-Use a separate free Render web service rooted at `devlog` with Node 24, `DEVLOG_TEMPORARY=1`, one proxy hop, build command `bash ops/build-preview.sh`, start command `cd server && MONGOMS_SYSTEM_BINARY="$PWD/bin/mongod" node preview.js` and health path `/api/health`. This uses the normal production HTTP and socket handlers, a loopback-only disposable MongoDB replica set and a fresh signing key on every start. No fixture accounts are present. Use fictional details only. Registration and login display a warning. All accounts and projects disappear if the host sleeps, restarts or redeploys. Never attach production secrets or use this service for durable storage. Keep the primary service on its standard start command and a managed database.
+The existing Render service runs from `devlog` with Node 24, one proxy hop, build command `bash ops/build-preview.sh`, start command `cd server && MONGOMS_SYSTEM_BINARY="$PWD/bin/mongod" node preview.js` and health path `/api/health`. These commands support both storage modes. The persistent path skips the local MongoDB download. The unused binary setting can be left in the start command.
+
+1. Provision an independent MongoDB replica set, allow the Render service’s outbound addresses and create a user with read/write access scoped to the application database. For an existing data set, follow the backup and migration checks above.
+2. Set `DEVLOG_TEMPORARY=0`, `MONGO_URI` with the target database in the path and a stable, randomly generated `JWT_SECRET` in the service’s environment. Save these together. Keep the signing key unchanged across deployments. Never put these values in the browser, logs or repository.
+3. Build and deploy the tested release. This starts the production server using the Render HTTPS origin. If the database is unreachable, startup fails. There is no automatic fallback to a different database.
+4. Confirm that health returns 200 and the login page has no temporary warning. Create a test account, project and issue. Restart only the Render web service and check the existing session, a fresh login, project membership and the saved issue. Use a new browser session for the second login.
+
+Switching databases does not import data. A running disposable instance loses its data at shutdown, including during the first switch. A managed database needs its own backup plan.
+
+### Disposable previews
+
+Use `DEVLOG_TEMPORARY=1` only in a separate service without database or signing secrets. This mode starts a loopback-only MongoDB replica set and generates a new signing key at startup. Login and registration warn that the data is temporary. Use fictional details only. The records disappear on sleep, restart or redeploy.
