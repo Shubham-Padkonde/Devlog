@@ -40,22 +40,22 @@ async function start() {
   stage = 'database initialization';
   await initialize({ allowBackfill: process.env.ALLOW_LEGACY_BACKFILL === '1' });
   stage = 'web server and Redis';
-  const drive = process.env.DEVLOG_BACKUP_KEY && process.env.DEVLOG_DRIVE_FOLDER_ID && process.env.DEVLOG_DRIVE_TOKEN
-    ? require('./services/run-export').productionExports({
-        db: mongoose.connection.db,
-        log,
-        folder: process.env.DEVLOG_DRIVE_FOLDER_ID,
-        token: process.env.DEVLOG_DRIVE_TOKEN,
-      })
-    : undefined;
-  const { server, close } = await createApp({ driveReady: drive?.ready });
+  const { DEVLOG_BACKUP_KEY, DEVLOG_GITHUB_BACKUP_TARGET } = process.env;
+  const { server, close } = await createApp({
+    backupRouter: DEVLOG_BACKUP_KEY && DEVLOG_GITHUB_BACKUP_TARGET
+      ? require('./services/github-backup').backupRouter({
+          db: mongoose.connection.db,
+          secret: DEVLOG_BACKUP_KEY,
+          target: DEVLOG_GITHUB_BACKUP_TARGET,
+        })
+      : undefined,
+  });
   const stopSnapshots = process.env.DEVLOG_BACKUP_KEY
     ? require('./services/snapshots').schedule({
         db: mongoose.connection.db,
         secret: process.env.DEVLOG_BACKUP_KEY,
         server,
         log,
-        drive,
       })
     : undefined;
   server.on('error', () => {
