@@ -8,6 +8,7 @@
     "postinstall": "node render-build.js",
     "dev": "node --watch index.js",
     "demo": "node demo.js",
+    "pretest": "node -e \"require('mongodb-memory-server-core').MongoBinary.getPath({ version: '8.0.12' })\"",
     "test": "node --test test/*.test.js",
     "e2e": "playwright test",
     "worker": "node backup.js"
