@@ -1,16 +1,22 @@
-const initSocket = (io) => {
-  io.on('connection', (socket) => {
-    // Client joins a project room to receive live updates
-    socket.on('join:project', (projectId) => {
-      socket.join(projectId);
-    });
+const { parseCookie } = require('cookie');
+const { sessionUser } = require('../middleware/verifyToken');
 
-    socket.on('leave:project', (projectId) => {
-      socket.leave(projectId);
-    });
-
-    socket.on('disconnect', () => {});
+function initSocket(io) {
+  io.use(async (socket, next) => {
+    try {
+      const token = parseCookie(socket.request.headers.cookie || '').devlog;
+      const { user, expires } = await sessionUser(token);
+      socket.data.userId = user.id;
+      socket.data.expires = expires;
+      next();
+    } catch {
+      next(new Error('Sign in required'));
+    }
   });
-};
-
+  io.on('connection', (socket) => {
+    socket.join('user:' + socket.data.userId);
+    const timer = setTimeout(() => socket.disconnect(true), socket.data.expires - Date.now());
+    socket.on('disconnect', () => clearTimeout(timer));
+  });
+}
 module.exports = { initSocket };

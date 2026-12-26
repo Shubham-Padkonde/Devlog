@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devlog
+spec:
+  replicas: 2
+  progressDeadlineSeconds: 180
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: { app: devlog }
+  template:
+    metadata:
+      labels: { app: devlog }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: web
+          image: devlog-web:release
+          ports: [{ name: http, containerPort: 5000 }]
+          envFrom: [{ secretRef: { name: devlog-web } }]
+          env:
+            - { name: NODE_ENV, value: production }
+            - { name: PORT, value: "5000" }
+            - { name: WEB_REPLICAS, value: "2" }
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            tcpSocket: { port: http }
+            initialDelaySeconds: 20
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "1", memory: 768Mi }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: devlog
+spec:
+  type: ClusterIP
+  selector: { app: devlog }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: devlog
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: devlog }
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devlog-backup
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: devlog-backup }
+  template:
+    metadata:
+      labels: { app: devlog-backup }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { fsGroup: 1000 }
+      containers:
+        - name: worker
+          image: devlog-worker:release
+          envFrom: [{ secretRef: { name: devlog-backup } }]
+          env: [{ name: BACKUP_DIR, value: /backups }]
+          volumeMounts: [{ name: backups, mountPath: /backups }]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+      volumes:
+        - name: backups
+          persistentVolumeClaim: { claimName: devlog-encrypted-backups }

@@ -1,25 +1,161 @@
 import axios from 'axios';
+import { QueryClient } from '@tanstack/react-query';
 
-const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL ? `${import.meta.env.VITE_API_URL}/api` : '/api',
+export const cache = new QueryClient({
+  defaultOptions: { queries: { retry: false, staleTime: 20000, refetchOnWindowFocus: 'always' } },
+});
+const revisions = new Map();
+const workspace = { predicate: (q) => ['dashboard', 'issues', 'detail'].includes(q.queryKey[0]) };
+export const api = axios.create({
+  baseURL: '/api',
+  withCredentials: true,
+  timeout: 15000,
+  headers: { 'X-DevLog': '1' },
 });
 
-// Attach token from sessionStorage on every request (per-tab isolated)
-api.interceptors.request.use((config) => {
-  const token = sessionStorage.getItem('token');
-  if (token) config.headers['Authorization'] = `Bearer ${token}`;
-  return config;
-});
+export function clearPrivateQueries() {
+  revisions.clear();
+  cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
+}
 
 api.interceptors.response.use(
-  (res) => res,
-  (err) => {
-    if (err.response?.status === 401) {
-      sessionStorage.removeItem('token');
-      window.dispatchEvent(new Event('auth:unauthorized'));
+  (r) => r,
+  (error) => {
+    if (error.response?.status === 401 && !error.config.url.startsWith('/auth/')) {
+      cache.cancelQueries({ queryKey: ['session'] });
+      clearPrivateQueries();
+      cache.setQueryData(['session'], { user: null });
     }
-    return Promise.reject(err);
+    return Promise.reject(error);
   }
 );
 
-export default api;
+export const message = (error) =>
+  error?.response?.data?.message ||
+  (error.code === 'ECONNABORTED'
+    ? 'The server took too long. Please retry.'
+    : 'Could not connect. Please try again.');
+
+export function refresh() {
+  // Cancel initial loads too. An older HTTP response must not win after a newer event.
+  cache.cancelQueries(workspace);
+  cache.removeQueries({ ...workspace, type: 'inactive' });
+  return cache.invalidateQueries(workspace);
+}
+
+function forgetProject(id) {
+  cache.removeQueries({
+    predicate: (q) => ['issues', 'detail', 'candidates'].includes(q.queryKey[0]) && q.queryKey[1] === id,
+  });
+  // My issues spans projects. Clear it before refetching, even if the retry fails.
+  cache.resetQueries({ predicate: (q) => q.queryKey[0] === 'issues' && !q.queryKey[1] });
+}
+
+export function revoke(id, revision) {
+  if (revision < revisions.get(id)) return;
+  if (revision != null) revisions.set(id, revision);
+  cache.cancelQueries(workspace);
+  forgetProject(id);
+  cache.setQueryData(
+    ['dashboard'],
+    (data) => data && { mine: 0, projects: data.projects.filter((p) => p._id !== id) }
+  );
+  refresh();
+}
+
+export function changed({ project, revision }) {
+  const known = revisions.get(project) ?? -1;
+  if (revision <= known) return;
+  revisions.set(project, revision);
+  // Every notice is an invalidation, never a patch. A gap also discards old page cursors.
+  if (revision > known + 1) cache.resetQueries({ queryKey: ['issues', project] });
+  refresh();
+}
+
+export async function get(url, params, signal) {
+  const { data } = await api.get(url, { params, signal });
+  signal?.throwIfAborted();
+  const versions =
+    data.projects?.map((p) => [p._id, p.revision]) ??
+    (data.projectRevision != null
+      ? [[data.project, data.projectRevision]]
+      : Object.entries(data.revisions || {}));
+  for (const [id, revision] of versions) {
+    if (revision < revisions.get(id)) throw Error('Outdated response');
+  }
+  if (data.projects) {
+    const previous = cache.getQueryData(['dashboard'])?.projects || [];
+    for (const p of previous) if (!data.projects.some((next) => next._id === p._id)) forgetProject(p._id);
+  }
+  for (const [id, revision] of versions) revisions.set(id, revision);
+  return data;
+}
+
+// Live is a property of the current views, not just a transport handshake.
+export function synchronized() {
+  const queries = cache.getQueryCache().findAll({ ...workspace, type: 'active' });
+  const projects = cache.getQueryData(['dashboard'])?.projects;
+  if (!projects || !queries.some((q) => q.queryKey[0] === 'dashboard')) return false;
+  if (projects.some((p) => p.revision < revisions.get(p._id))) return false;
+  return queries.every(({ state, queryKey }) => {
+    if (state.status !== 'success' || state.fetchStatus !== 'idle' || state.isInvalidated) return false;
+    const data = state.data;
+    if (queryKey[0] === 'detail') return data.projectRevision === revisions.get(data.project);
+    if (queryKey[0] === 'issues') {
+      const loaded = data.pages[0]?.revisions;
+      return (
+        !!loaded &&
+        (queryKey[1] || Object.keys(loaded).length === projects.length) &&
+        Object.entries(loaded).every(([id, revision]) => revision === revisions.get(id))
+      );
+    }
+    return true;
+  });
+}
+
+// Coalesce duplicate clicks and retain the key if the server reply is lost.
+export function requestKey() {
+  let previous, key, pending;
+  return (method, url, data) => {
+    const value = JSON.stringify([method, url, data]);
+    if (pending) return previous === value ? pending : Promise.reject(Error('Another change is saving'));
+    if (previous !== value) {
+      previous = value;
+      key = crypto.randomUUID();
+    }
+    const user = cache.getQueryData(['session'])?.user;
+    pending = api({ method, url, data, headers: { 'Idempotency-Key': key } })
+      .then((response) => {
+        if (user?._id !== cache.getQueryData(['session'])?.user?._id) throw Error('Session changed');
+        previous = null;
+        refresh();
+        return response.data;
+      })
+      .catch((error) => {
+        if ([403, 404, 409].includes(error.response?.status)) refresh();
+        throw error;
+      })
+      .finally(() => {
+        pending = null;
+      });
+    return pending;
+  };
+}
+
+export async function session({ signal }) {
+  try {
+    const current = await get('/auth/me', {}, signal);
+    const previous = cache.getQueryData(['session'])?.user;
+    if (previous && current.user._id !== previous._id) clearPrivateQueries();
+    return current;
+  } catch (error) {
+    if (error.response?.status !== 401) throw error;
+    clearPrivateQueries();
+    const demo = import.meta.env.MODE === 'demo' && error.response.headers['x-devlog-demo'] === '1';
+    if (demo && !sessionStorage.getItem('signedOut')) {
+      const { data } = await api.post('/demo', {}, { signal });
+      return { ...data, demo };
+    }
+    return { user: null, demo };
+  }
+}

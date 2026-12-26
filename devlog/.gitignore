@@ -5,3 +5,5 @@ server/node_modules/
 dist/
 client/dist/
 *.log
+server/test-results/
+client/dist-demo/

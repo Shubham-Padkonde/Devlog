@@ -1,174 +1,51 @@
-<div align="center">
-
 # DevLog
 
-**A real-time, full-stack issue tracker for engineering teams.**
+A project board for engineering teams. Plan issues in four columns, assign work, discuss a change and share a direct link. Board and list views use the same data. The separate My issues view follows the signed-in person across projects.
 
-Kanban boards, live updates, and role-based access — built on the MERN stack.
+![DevLog project board with sample issues](docs/board.png)
 
-[![Live Demo](https://img.shields.io/badge/demo-live-6C63FF?style=for-the-badge)](https://client-tan-omega-94.vercel.app)
-![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
-![Node](https://img.shields.io/badge/Node.js-Express_5-339933?style=flat-square&logo=node.js&logoColor=white)
-![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose_9-47A248?style=flat-square&logo=mongodb&logoColor=white)
-![Socket.io](https://img.shields.io/badge/Socket.io-Realtime-010101?style=flat-square&logo=socket.io&logoColor=white)
-![License](https://img.shields.io/badge/license-ISC-lightgrey?style=flat-square)
+[Design decisions and delivery checklist](docs/review.md) · [Setup, migration and operations](docs/operations.md)
 
-**[Live Demo →](https://client-tan-omega-94.vercel.app)**
+## Run the disposable demo
 
-</div>
+Use Node.js 24 and npm. Start in the repository root.
 
----
-
-> **Status:** Fully deployed and live — frontend on Vercel, API on Render, database on MongoDB Atlas. Register a new account or use the demo credentials below.
->
-> The API runs on Render's free tier, which sleeps after 15 minutes of inactivity. The first request after a period of idle time may take 30–50 seconds to wake up — subsequent requests are instant.
-
-## Overview
-
-DevLog is a Linear/Jira-style issue tracker built to demonstrate a production-shaped MERN application: cookie-based JWT auth, a drag-and-drop Kanban workflow, live multi-client sync over WebSockets, and role-gated access control — all with a clean, custom-built UI (no component library).
-
-## Features
-
-| | |
-|---|---|
-| 🔐 **Authentication** | JWT in httpOnly cookies, bcrypt-hashed passwords, register / login / logout / session restore |
-| 🗂️ **Kanban board** | Drag-and-drop issues across status columns via `@hello-pangea/dnd` |
-| ⚡ **Real-time sync** | Socket.io broadcasts issue changes instantly to every connected client |
-| 🎯 **Issue tracking** | Create, edit, and triage issues with priority and status badges |
-| 🛡️ **Role-based access control** | `admin` / `developer` roles, protected routes, scoped permissions |
-| 📊 **Dashboard** | Live project metrics and activity at a glance |
-| 👥 **Team management** | View and manage project members |
-
-## Tech Stack
-
-| Layer | Technologies |
-|---|---|
-| **Frontend** | React 19 · Vite · React Router v7 · Tailwind CSS v4 · Axios · Socket.io-client · react-hot-toast · lucide-react |
-| **Backend** | Node.js · Express 5 · MongoDB · Mongoose 9 · Socket.io · JWT · bcryptjs · cookie-parser · cors |
-| **Deployment** | Vercel (frontend) · Render (API) · MongoDB Atlas (database) |
-
-## Architecture
-
-```mermaid
-flowchart LR
-    A["React + Vite\n(Vercel)"] -- "HTTPS · cookie-based JWT" --> B["Express 5 API\n(Render)"]
-    B -- "WebSocket · Socket.io" --> A
-    B --> C[("MongoDB Atlas")]
-```
-
-## Project Structure
-
-```
-devlog/
-├── client/              React + Vite frontend
-│   └── src/
-│       ├── pages/       Dashboard, Board, Login, Register, Team
-│       ├── components/  IssueCard, KanbanColumn, Sidebar, Navbar...
-│       └── context/     Auth + Socket providers
-└── server/               Express + MongoDB backend
-    ├── routes/           auth, projects, issues, users
-    ├── models/           User, Project, Issue
-    ├── middleware/       JWT verification
-    └── socket/           Real-time event handling
-```
-
-## Getting Started
-
-### Prerequisites
-- Node.js 18+
-- A MongoDB instance ([MongoDB Atlas](https://www.mongodb.com/atlas) free tier works)
-
-### 1. Clone & install
-```bash
-git clone https://github.com/Learnee-debug/Devlog.git
-cd Devlog/devlog
+```sh
+cd devlog
 npm run install:all
+npm run demo
 ```
 
-### 2. Configure environment variables
+Open http://127.0.0.1:3000. The demo binds to IPv4 loopback. It uses a separate client build in `client/dist-demo`. The first start downloads MongoDB 8.0.12 for a temporary single-node replica set. If MongoDB is already installed, export `MONGOMS_SYSTEM_BINARY` with its absolute executable path. The sample accounts, projects and activity disappear when the process stops. Run this on a trusted development machine. Anyone who can connect can act as the demo project owner. The standard client build and production server exclude demo access. For an interview over HTTPS, use the [single-origin setup](docs/operations.md#one-origin-for-an-interview).
 
-Create `server/.env`:
-```env
-MONGO_URI=your_mongodb_connection_string
-JWT_SECRET=your_jwt_secret
-CLIENT_URL=http://localhost:5173
-PORT=5000
-NODE_ENV=development
+## Test
+
+From the devlog directory, with dependencies installed, run the following commands.
+
+```sh
+npm --prefix client run lint
+npm run build
+npm test
+cd server
+npx playwright install chromium
+npm run e2e
 ```
 
-### 3. Seed sample data (optional)
-```bash
-npm run seed
-```
-Creates two demo accounts:
+To use an existing Chromium installation, set `CHROMIUM_PATH` instead of downloading the browser. Tests create their own temporary MongoDB databases. Set `TEST_REDIS_URL` to an isolated Redis instance to exercise cross-server events and shared limits. Use a fresh Redis database for each test run. To include the queued backup and restore test, also set `TEST_BACKUP=1` and install MongoDB Database Tools on PATH. GitHub Actions runs this in a separate job with its own Redis service. The local Redis disconnection test uses a TCP proxy with a `redis://` test URL.
 
-| Email | Password | Role |
-|---|---|---|
-| `admin@devlog.com` | `password123` | admin |
-| `dev@devlog.com` | `password123` | developer |
+## How work is shared
 
-### 4. Run locally
-```bash
-npm run dev:server   # API   → http://localhost:5000
-npm run dev:client   # App   → http://localhost:5173
-```
+- A project creator owns the project and can edit its details, manage membership and delete issues. Members can read, create, comment, edit, assign and move issues. Only owners can look up an existing account by full email and add it immediately. Member lists show names and avatars.
+- HTTP saves changes. MongoDB transactions serialize changes to a project with its revision. A move rewrites affected ranks, which suits small team boards. A stale move returns a conflict and the client reloads current order. Issue and project editors patch changed fields and ask the user to resolve competing edits. Deletion checks the version from confirmation time.
+- Socket.IO sends refresh signals to authenticated members. The server decides which rooms a connection joins. The client reconciles on connection, focus and successful writes. Live requires an open connection and synchronized active queries. Lost updates, reconnects and failed reads trigger fresh snapshots. Saving works over HTTP without a socket.
+- The dashboard summarizes current status. A comment on a completed issue does not change completion counts. The board and My issues use cursor pagination. The server sorts before paging and counts all matches. Drag requires every page, manual order and no filters. A changed project revision invalidates the cursor.
+- New passwords use Argon2id. Successful legacy bcrypt sign-in upgrades the hash. An eight-hour HttpOnly session cookie is shared across tabs. Sign out everywhere invalidates the user's sessions.
 
-## API Reference
+## Try a workflow
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/auth/register` | Create a new account |
-| `POST` | `/api/auth/login` | Log in, sets auth cookie |
-| `POST` | `/api/auth/logout` | Clear auth cookie |
-| `GET` | `/api/auth/me` | Get the current authenticated user |
-| `GET` `POST` | `/api/projects` | List / create projects |
-| `GET` `POST` `PATCH` | `/api/issues` | List / create / update issues |
-| `GET` | `/api/users` | List team members |
-| `GET` | `/api/health` | Health check |
+1. On DevLog Platform, press **C**, create an issue, assign it to Alex and choose a date.
+2. Press **/** to find its ID. Open it, leave a comment and copy its link. Clear the search.
+3. Focus the card, press **Space**, move with the arrow keys and press **Space** again. Reload to verify the move. The drawer also offers a status selector.
+4. Check My issues and the dashboard. Switch to a narrow screen and use List to scan issues across columns.
 
-## Deployment
-
-| Service | Provider | Notes |
-|---|---|---|
-| Frontend | [Vercel](https://client-tan-omega-94.vercel.app) | Auto-builds from `client/` |
-| Backend | [Render](https://devlog-ndbq.onrender.com) | Root: `server/` · Build: `npm install` · Start: `npm start` |
-| Database | MongoDB Atlas | — |
-
-Required production environment variables for the backend: `MONGO_URI`, `JWT_SECRET`, `CLIENT_URL`, `NODE_ENV=production`.
-
-## Security Notes
-
-- Passwords are never stored in plaintext — hashed with `bcrypt` (cost factor 12) before persisting
-- Auth tokens live in `httpOnly`, `Secure`, `SameSite=Lax` cookies — never exposed to client-side JS, immune to XSS token theft
-- All cross-origin requests are locked to a single allow-listed `CLIENT_URL`, not a wildcard
-
-## Roadmap
-
-- [ ] File attachments on issues
-- [ ] Comment threads per issue
-- [ ] Email notifications on assignment
-- [ ] Activity audit log per project
-
-## Contributing
-
-Issues and pull requests are welcome. For larger changes, please open an issue first to discuss what you'd like to change.
-
-```bash
-git checkout -b feature/your-feature
-git commit -m "Add your feature"
-git push origin feature/your-feature
-```
-
-## License
-
-Licensed under the [ISC License](https://opensource.org/licenses/ISC).
-
----
-
-<div align="center">
-
-Built by **[Shubham Padkonde](https://github.com/Learnee-debug)**
-
-⭐ If this project helped you, consider giving it a star.
-
-</div>
+Stack — React 19, Vite, Express 5, MongoDB, Mongoose and Socket.IO. Redis is optional on a single web server. Use Redis for distributed rate limits, caching, cross-instance notifications and the backup worker.

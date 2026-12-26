@@ -1,99 +1,89 @@
 const router = require('express').Router();
+const { z } = require('zod');
 const Project = require('../models/Project');
-const verifyToken = require('../middleware/verifyToken');
+const User = require('../models/User');
+const Issue = require('../models/Issue');
+const { projectFor, id, name, text, fail } = require('../services/access');
+const write = require('../services/write');
 
-// All routes require auth
-router.use(verifyToken);
+const fields = 'name avatar';
+const schema = z.strictObject({
+  name,
+  description: text.optional(),
+  icon: z.enum(['layers', 'box', 'phone', 'pen', 'globe', 'bolt']).optional(),
+});
+function populate(project) {
+  return project.populate('members', fields);
+}
 
-// GET /api/projects
 router.get('/', async (req, res) => {
-  try {
-    const projects = await Project.find({ members: req.user._id })
-      .populate('members', 'name email avatar role')
-      .populate('createdBy', 'name email avatar')
-      .sort({ createdAt: -1 });
-    res.json(projects);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
+  res.json(await populate(Project.find({ members: req.user._id }).sort({ createdAt: -1 })));
 });
-
-// POST /api/projects
-router.post('/', async (req, res) => {
-  try {
-    const { name, description } = req.body;
-    if (!name) return res.status(400).json({ message: 'Project name is required' });
-
-    const project = await Project.create({
-      name,
-      description,
-      createdBy: req.user._id,
-      members: [req.user._id],
-    });
-    await project.populate('members', 'name email avatar');
-    await project.populate('createdBy', 'name email avatar');
-    res.status(201).json(project);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-// GET /api/projects/:id
 router.get('/:id', async (req, res) => {
-  try {
-    const project = await Project.findById(req.params.id)
-      .populate('members', 'name email avatar role')
-      .populate('createdBy', 'name email avatar');
-    if (!project) return res.status(404).json({ message: 'Project not found' });
-
-    const isMember = project.members.some((m) => m._id.toString() === req.user._id.toString());
-    if (!isMember) return res.status(403).json({ message: 'Access denied' });
-
-    res.json(project);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
+  res.json(await populate(await projectFor(req.user, req.params.id)));
+});
+router.post('/', async (req, res) => {
+  const input = schema.parse(req.body);
+  const resource = await write(req, async (session) => {
+    const [project] = await Project.create(
+      [{ ...input, createdBy: req.user._id, members: [req.user._id] }],
+      { session }
+    );
+    return { project, resource: project.id };
+  });
+  res.status(201).json(await populate(await projectFor(req.user, resource)));
 });
 
-// PUT /api/projects/:id
-router.put('/:id', async (req, res) => {
-  try {
-    const project = await Project.findById(req.params.id);
-    if (!project) return res.status(404).json({ message: 'Project not found' });
-    if (project.createdBy.toString() !== req.user._id.toString())
-      return res.status(403).json({ message: 'Only the creator can edit this project' });
-
-    const { name, description } = req.body;
-    if (name) project.name = name;
-    if (description !== undefined) project.description = description;
-    await project.save();
-    await project.populate('members', 'name email avatar');
-    res.json(project);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
+router.post('/:id/candidates', async (req, res) => {
+  const p = await projectFor(req.user, req.params.id, true);
+  const { email } = z
+    .strictObject({ email: z.string().trim().toLowerCase().max(254).email() })
+    .parse(req.body);
+  const match = await User.findOne({ email, _id: { $nin: p.members } }).select(fields);
+  res.json(match ? [match] : []);
 });
 
-// POST /api/projects/:id/members
-router.post('/:id/members', async (req, res) => {
-  try {
-    const project = await Project.findById(req.params.id);
-    if (!project) return res.status(404).json({ message: 'Project not found' });
-    if (project.createdBy.toString() !== req.user._id.toString())
-      return res.status(403).json({ message: 'Only the creator can add members' });
-
-    const { userId } = req.body;
-    if (!userId) return res.status(400).json({ message: 'userId is required' });
-    if (project.members.includes(userId))
-      return res.status(409).json({ message: 'User is already a member' });
-
-    project.members.push(userId);
-    await project.save();
-    await project.populate('members', 'name email avatar');
-    res.json(project);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
+async function change(req, res, handler) {
+  const resource = await write(req, async (session) => {
+    const project = await projectFor(req.user, req.params.id, true, session);
+    const removed = await handler(project, session);
+    project.revision++;
+    await project.save({ session });
+    return { project, resource: project.id, removed };
+  });
+  res.json(await populate(await projectFor(req.user, resource, true)));
+}
+router.put('/:id', (req, res) =>
+  change(req, res, (p) => {
+    const { expectedRevision, ...patch } = schema
+      .partial()
+      .extend({ expectedRevision: z.int().nonnegative() })
+      .parse(req.body);
+    if (expectedRevision !== p.revision)
+      fail(409, 'Project changed. Review the latest version before saving.');
+    p.set(patch);
+  })
+);
+router.post('/:id/members', (req, res) =>
+  change(req, res, async (p, session) => {
+    const { userId } = z.strictObject({ userId: id }).parse(req.body);
+    if (p.members.includes(userId)) fail(409, 'Already on this project.');
+    if (!(await User.exists({ _id: userId }).session(session))) fail(404, 'User unavailable.');
+    p.members.push(userId);
+  })
+);
+router.delete('/:id/members/:userId', (req, res) =>
+  change(req, res, async (p, session) => {
+    const member = id.parse(req.params.userId);
+    if (p.createdBy.equals(member)) fail(409, 'The owner must remain a member.');
+    if (!p.members.includes(member)) fail(404, 'Member unavailable.');
+    p.members.pull(member);
+    await Issue.updateMany(
+      { project: p._id, assignee: member },
+      { $set: { assignee: null }, $inc: { __v: 1 } },
+      { session }
+    );
+    return member;
+  })
+);
 module.exports = router;

@@ -1,30 +1,39 @@
 const mongoose = require('mongoose');
+const argon2 = require('argon2');
 const bcrypt = require('bcryptjs');
 
-const userSchema = new mongoose.Schema(
+const schema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    password: { type: String, required: true, minlength: 6 },
+    password: { type: String, required: true, select: false },
     avatar: { type: String, default: '' },
-    role: { type: String, enum: ['admin', 'developer'], default: 'developer' },
+    sessionVersion: { type: Number, default: 0 },
   },
   { timestamps: true }
 );
 
-userSchema.pre('save', async function () {
-  if (!this.isModified('password')) return;
-  this.password = await bcrypt.hash(this.password, 12);
+schema.pre('save', async function () {
+  if (this.isModified('password')) {
+    this.password = await argon2.hash(this.password, {
+      type: argon2.argon2id,
+      memoryCost: 19456,
+      timeCost: 2,
+      parallelism: 1,
+    });
+  }
 });
 
-userSchema.methods.comparePassword = function (candidate) {
-  return bcrypt.compare(candidate, this.password);
+schema.methods.verifyPassword = async function (input) {
+  if (this.password.startsWith('$argon2id$')) return argon2.verify(this.password, input);
+  if (!(await bcrypt.compare(input, this.password))) return false;
+  this.password = input;
+  await this.save();
+  return true;
 };
 
-userSchema.methods.toPublic = function () {
-  const obj = this.toObject();
-  delete obj.password;
-  return obj;
+schema.methods.toPublic = function () {
+  const { _id, name, email, avatar } = this;
+  return { _id, name, email, avatar };
 };
-
-module.exports = mongoose.model('User', userSchema);
+module.exports = mongoose.model('User', schema);

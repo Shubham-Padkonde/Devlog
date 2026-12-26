@@ -28,15 +28,13 @@ const issueSchema = new mongoose.Schema(
     reporter: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     comments: [commentSchema],
     order: { type: Number, default: 0 },
+    label: { type: String, default: '' },
+    due: { type: String, default: '' },
   },
   { timestamps: true }
 );
 
-// Auto-generate issueId before validation
-issueSchema.pre('validate', async function () {
-  if (this.issueId) return;
-  const count = await mongoose.model('Issue').countDocuments();
-  this.issueId = `DL-${String(count + 1).padStart(3, '0')}`;
-});
-
+issueSchema.index({ project: 1, status: 1, order: 1 });
+issueSchema.index({ project: 1, _id: -1 });
+issueSchema.index({ assignee: 1, project: 1, _id: -1 });
 module.exports = mongoose.model('Issue', issueSchema);
