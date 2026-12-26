@@ -15,7 +15,9 @@ ADD --checksum=sha256:2d976c54dfad5ddcbd2c8c35d08d0f9ece72e3700b21db21c9cd907a95
 RUN tar -xzf /tools.tgz -C /usr/local/bin --strip-components=2 --wildcards '*/bin/mongodump' && rm /tools.tgz
 RUN apt-get update && apt-get install -y --no-install-recommends libgssapi-krb5-2 ca-certificates && rm -rf /var/lib/apt/lists/* && mongodump --version
 COPY server/backup.js ./
+RUN chmod a+r package.json backup.js
 USER node
+RUN node -e "require('./backup')" && mongodump --version
 CMD ["node","backup.js"]
 
 FROM deps AS web
@@ -26,7 +28,9 @@ COPY server/services services
 COPY server/socket socket
 COPY server/routes routes
 COPY server/app.js server/index.js server/tracing.js ./
+RUN chmod -R a+rX package.json *.js models middleware services socket routes /app/client/dist
 ENV NODE_ENV=production PORT=5000
 USER node
+RUN node -e "require('./app'); require('node:fs').readFileSync('../client/dist/index.html'); require('argon2').hash('build-check').then(() => console.log('Web runtime ready'))"
 EXPOSE 5000
 CMD ["node","index.js"]
