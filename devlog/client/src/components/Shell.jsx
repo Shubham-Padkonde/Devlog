@@ -140,7 +140,7 @@ export default function Shell({ user, toggle, dark }) {
           </div>
           <div className="side-content">
             <div className="side-label">Workspace</div>
-            <nav>
+            <nav aria-label="Workspace">
               {routes.map(([to, Icon, label]) => (
                 <NavLink end to={to} key={to}>
                   <Icon />
@@ -159,7 +159,7 @@ export default function Shell({ user, toggle, dark }) {
                 <Plus />
               </button>
             </div>
-            <nav>
+            <nav aria-label="Projects">
               {sorted.map((p) => (
                 <NavLink key={p._id} to={pathFor(p)}>
                   <ProjectIcon icon={p.icon} />
@@ -175,7 +175,7 @@ export default function Shell({ user, toggle, dark }) {
               )}
             </nav>
           </div>
-          <nav className="tools">
+          <nav className="tools" aria-label="Preferences">
             <button onClick={() => open({ type: 'help' })}>
               <Keyboard />
               Shortcuts<kbd>?</kbd>

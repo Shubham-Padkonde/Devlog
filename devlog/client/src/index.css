@@ -98,7 +98,12 @@ h1 {
 h2 {
   font-size: 19px;
 }
-h3 {
+.issue-heading {
+  font-family: inherit;
+  line-height: inherit;
+}
+h3,
+.issue-heading {
   font-weight: 600;
   font-size: 15px;
   letter-spacing: -0.018em;
@@ -157,6 +162,14 @@ svg {
 ::selection {
   background: #cfc5ff;
   color: #251560;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
 }
 .truncate,
 .workspace footer small {
@@ -749,6 +762,10 @@ textarea::placeholder {
 }
 .column {
   min-width: 0;
+}
+.column header h2 {
+  display: flex;
+  font: inherit;
 }
 .column header {
   display: flex;

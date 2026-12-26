@@ -358,14 +358,14 @@ export function IssueDrawer({ id, close }) {
             <span>Reporter</span>
             <strong>{issue.reporter?.name || 'Unknown'}</strong>
           </div>
-          <h3>Description</h3>
+          <h2 className="issue-heading">Description</h2>
           <p className="copy">{issue.description || 'No description yet.'}</p>
         </>
       )}
       {error && <p role="alert">{error}</p>}
       {!editing && (
         <>
-          <h3>Comments · {issue.comments.length}</h3>
+          <h2 className="issue-heading">Comments · {issue.comments.length}</h2>
           {issue.comments.map((c) => (
             <div className="comment" key={c._id}>
               <Avatar user={c.user} />

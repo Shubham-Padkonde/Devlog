@@ -118,6 +118,13 @@ test('same-lane keyboard drag persists, two clients converge and reconnect', asy
 });
 
 test('search, filter, sort, list, dark mode, invite and drawer on narrow screens', async ({ page }) => {
+  for (const name of ['Workspace', 'Projects', 'Preferences']) {
+    await expect(page.getByRole('navigation', { name, exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole('heading', { level: 2, name: 'Backlog' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /View project members/ })).toBeVisible();
+  const first = page.locator('.draggable').first();
+  await expect(first).toHaveAccessibleName(new RegExp(await first.locator('.priority').innerText(), 'i'));
   await button(page, 'Invite').click();
   await field(page, 'Account email').fill('leo@example.test');
   await button(page, 'Add').click();

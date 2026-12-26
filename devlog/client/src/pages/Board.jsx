@@ -64,7 +64,9 @@ function Column({ value, count, items, disabled, select }) {
   return (
     <section className="column" aria-label={statuses[value]}>
       <header>
-        <Status value={value} />
+        <h2>
+          <Status value={value} />
+        </h2>
         <span className="count">{count}</span>
         <button
           className="icon-btn"
@@ -90,7 +92,6 @@ function Column({ value, count, items, disabled, select }) {
                     {...drag.dragHandleProps}
                     role="button"
                     tabIndex={0}
-                    aria-label={issue.issueId + ' ' + issue.title}
                     className={'draggable ' + (snapshot.isDragging ? 'dragging' : '')}
                     onKeyDown={(e) => {
                       if (!e.defaultPrevented && e.key === 'Enter') {
@@ -286,7 +287,8 @@ export default function Board({ mine = false }) {
             </button>
           </div>
           <div className="members">
-            <Link to="/team" aria-label="View project members">
+            <Link to="/team">
+              <span className="sr-only">View project members</span>
               <Faces members={project.members} size={32} />
             </Link>
             {user._id === project.createdBy && (
