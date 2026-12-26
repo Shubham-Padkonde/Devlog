@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd';
 import {
   Star,
+  Pencil,
   Plus,
   Columns3,
   List,
@@ -276,6 +277,16 @@ export default function Board({ mine = false }) {
         <div className="cover">
           <div className="project-title">
             <h1>{project.name}</h1>
+            {user._id === project.createdBy && (
+              <button
+                className="icon-btn"
+                title="Edit project"
+                aria-label="Edit project"
+                onClick={() => open({ type: 'project', p: project })}
+              >
+                <Pencil />
+              </button>
+            )}
             <button
               className={'icon-btn ' + (starred ? 'starred' : '')}
               aria-pressed={starred}

@@ -48,7 +48,7 @@ export function ProjectForm({ project, close, saved, deleting, deleted }) {
     }
   }
   if (confirmation !== null) {
-    const count = Object.values(project.counts).reduce((sum, value) => sum + value, 0);
+    const count = Object.values(project.counts || {}).reduce((sum, value) => sum + value, 0);
     const changed = confirmation !== project.revision;
     function cancel() {
       if (busy) return;

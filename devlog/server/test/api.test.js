@@ -153,6 +153,8 @@ test('owner and member permissions are enforced for every issue operation', asyn
   await req(member, 'post', 'projects/' + p._id + '/members', { userId: stranger._id }).expect(403);
   await create(p, 'Invalid assignee', { assignee: stranger._id }).expect(400);
   await req(member, 'put', url, { order: 8, expectedVersion: 0 }).expect(400);
+  await req(member, 'put', url, { status: 'done', expectedVersion: 0 }).expect(400);
+  assert.equal((await Issue.findById(issue._id)).status, 'backlog');
   await req(member, 'put', url, { title: 'Two', expectedVersion: 0 }).expect(200);
   await req(member, 'put', url, { title: 'Stale edit', expectedVersion: 0 }).expect(409);
   await req(member, 'post', url + '/comments', { text: 'OK' }).expect(200);
