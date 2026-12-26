@@ -37,7 +37,11 @@ export default function Auth({ register, returnTo, demo }) {
       >
         <Logo />
         <h1>{register ? 'Create your account' : 'Welcome back'}</h1>
-        <p>{register ? 'Set up your DevLog workspace.' : 'Sign in to your DevLog workspace.'}</p>
+        <p>
+          {import.meta.env.VITE_TEMPORARY_WORKSPACE === '1'
+            ? 'Temporary workspace. Use test details only. Accounts and projects reset when this server sleeps or restarts.'
+            : register ? 'Set up your DevLog workspace.' : 'Sign in to your DevLog workspace.'}
+        </p>
         {register && (
           <label>
             Full name
