@@ -1,7 +1,7 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
-import { get, cache, refresh } from '../utils/api';
+import { get, cache, refresh, synchronized, changed, revoke } from '../utils/api';
 
 export const Workspace = createContext(null);
 export const useWorkspace = () => useContext(Workspace);
@@ -14,43 +14,84 @@ export function useDelayed(value) {
   return result;
 }
 
+const subscribe = (notify) => cache.getQueryCache().subscribe(notify);
 export function useLive() {
-  const [live, setLive] = useState(false);
+  const synced = useSyncExternalStore(subscribe, synchronized);
+  const [state, setState] = useState(navigator.onLine ? 'Connecting' : 'Offline');
   useEffect(() => {
     const socket = io({ transports: ['websocket'], withCredentials: true });
-    let timer;
-    const invalidate = () => {
-      clearTimeout(timer);
-      timer = setTimeout(refresh, 100);
-    };
+    let degraded = false;
+    let last = 0;
+    const offline = () => setState('Offline');
+    const reconnect = () => setState(navigator.onLine ? 'Reconnecting' : 'Offline');
+    function sync() {
+      if (!navigator.onLine) return offline();
+      if (socket.connected && !degraded) setState('Syncing');
+      else reconnect();
+      last = Date.now();
+      refresh();
+    }
+    function online() {
+      socket.connect();
+      sync();
+    }
     socket.on('connect', () => {
-      setLive(true);
-      invalidate();
+      degraded = false;
+      sync();
     });
+    socket.on('connect_error', reconnect);
     socket.on('disconnect', (reason) => {
-      setLive(false);
+      reconnect();
       if (reason === 'io server disconnect') cache.invalidateQueries({ queryKey: ['session'] });
     });
-    socket.on('changed', invalidate);
-    socket.on('revoked', () => {
-      cache.removeQueries({ predicate: (q) => ['detail', 'issues', 'candidates'].includes(q.queryKey[0]) });
-      refresh();
+    socket.on('degraded', () => {
+      degraded = true;
+      reconnect();
     });
+    socket.on('resync', () => {
+      degraded = false;
+      sync();
+    });
+    socket.on('changed', changed);
+    socket.on('revoked', revoke);
+    window.addEventListener('online', online);
+    window.addEventListener('offline', offline);
+    // Retry a failed snapshot promptly. Periodically reconcile even a quiet
+    // socket, since a final notification may have been lost during failover.
+    const timer = setInterval(() => {
+      if (!navigator.onLine || cache.isFetching()) return;
+      if (!socket.active && !socket.connected) socket.connect();
+      const healthy = socket.connected && !degraded && synchronized();
+      if (Date.now() - last >= (healthy ? 30000 : 4000)) sync();
+    }, 1000);
     return () => {
-      clearTimeout(timer);
+      clearInterval(timer);
+      window.removeEventListener('online', online);
+      window.removeEventListener('offline', offline);
+      socket.removeAllListeners();
       socket.disconnect();
     };
   }, []);
-  return live;
+  return state === 'Syncing' && synced ? 'Live' : state;
 }
 export function useIssues(projectId, filters) {
-  const { live } = useWorkspace();
   return useInfiniteQuery({
     queryKey: ['issues', projectId, filters],
-    queryFn: ({ pageParam, signal }) =>
-      get(projectId ? '/issues' : '/issues/mine', { projectId, ...filters, cursor: pageParam }, signal),
+    queryFn: async ({ pageParam, signal }) => {
+      try {
+        return await get(
+          projectId ? '/issues' : '/issues/mine',
+          { projectId, ...filters, cursor: pageParam },
+          signal
+        );
+      } catch (error) {
+        if (projectId && error.response?.status === 404) revoke(projectId);
+        throw error;
+      }
+    },
     initialPageParam: undefined,
     getNextPageParam: (page) => page.next || undefined,
-    refetchInterval: live ? false : 30000,
+    refetchOnMount: 'always',
+    gcTime: 0,
   });
 }

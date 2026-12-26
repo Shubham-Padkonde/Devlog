@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff } from 'lucide-react';
-import { cache, api, message } from '../utils/api';
+import { cache, api, message, clearPrivateQueries } from '../utils/api';
 import { Logo } from '../components/Kit';
 
 export default function Auth({ register, returnTo, demo }) {
@@ -15,7 +15,8 @@ export default function Auth({ register, returnTo, demo }) {
     try {
       const { data } = await api.post(url, form);
       sessionStorage.removeItem('signedOut');
-      cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
+      cache.cancelQueries({ queryKey: ['session'] });
+      clearPrivateQueries();
       cache.setQueryData(['session'], data);
       navigate(returnTo, { replace: true });
     } catch (e) {
@@ -73,7 +74,7 @@ export default function Auth({ register, returnTo, demo }) {
           {busy ? 'Please wait…' : register ? 'Create account' : 'Sign in'}
           <ArrowRight size={17} />
         </button>
-        {demo && (
+        {import.meta.env.MODE === 'demo' && demo && (
           <button type="button" className="btn" disabled={busy} onClick={() => signIn('/demo')}>
             Open demo workspace
           </button>

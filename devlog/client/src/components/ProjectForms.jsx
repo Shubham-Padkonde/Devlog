@@ -2,19 +2,26 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { Plus } from 'lucide-react';
-import { get, message, requestKey } from '../utils/api';
+import { api, message, requestKey, refresh } from '../utils/api';
+import { useDraft } from '../hooks/useDraft';
 import { useDelayed, useWorkspace } from '../hooks/data';
-import { Avatar, Modal, ProjectIcon, SearchField, Failure } from './Kit';
+import { Avatar, Modal, Conflicts, ProjectIcon, SearchField, Failure } from './Kit';
 
 export function ProjectForm({ project, close, saved }) {
-  const [icon, choose] = useState(project?.icon || 'layers');
+  const editor = useDraft({
+    name: project?.name || '',
+    description: project?.description || '',
+    icon: project?.icon || 'layers',
+  });
+  const { values, change } = editor;
   const [busy, set] = useState(false);
   const [error, report] = useState('');
   const [send] = useState(requestKey);
   async function submit(e) {
     e.preventDefault();
+    if (busy || !editor.canSave) return;
     set(true);
-    const data = { ...Object.fromEntries(new FormData(e.currentTarget)), icon };
+    const data = project ? { ...editor.patch, expectedRevision: project.revision } : values;
     try {
       const p = await send(
         project ? 'put' : 'post',
@@ -24,6 +31,7 @@ export function ProjectForm({ project, close, saved }) {
       saved(p);
     } catch (err) {
       report(message(err));
+      if (err.response?.status === 409) refresh();
       set(false);
     }
   }
@@ -37,7 +45,8 @@ export function ProjectForm({ project, close, saved }) {
             name="name"
             required
             maxLength={90}
-            defaultValue={project?.name}
+            value={values.name}
+            onChange={(e) => change('name', e.target.value)}
             placeholder="Project name"
           />
         </label>
@@ -46,7 +55,8 @@ export function ProjectForm({ project, close, saved }) {
           <textarea
             name="description"
             maxLength={6000}
-            defaultValue={project?.description}
+            value={values.description}
+            onChange={(e) => change('description', e.target.value)}
             placeholder="What are you building?"
           />
         </label>
@@ -55,21 +65,22 @@ export function ProjectForm({ project, close, saved }) {
             <button
               key={i}
               type="button"
-              className={'btn ' + (i === icon ? 'tinted' : '')}
+              className={'btn ' + (i === values.icon ? 'tinted' : '')}
               aria-label={i}
-              aria-pressed={i === icon}
-              onClick={() => choose(i)}
+              aria-pressed={i === values.icon}
+              onClick={() => change('icon', i)}
             >
               <ProjectIcon icon={i} />
             </button>
           ))}
         </div>
+        <Conflicts editor={editor} />
         {error && <p role="alert">{error}</p>}
         <div className="actions">
           <button type="button" className="btn" onClick={close}>
             Cancel
           </button>
-          <button className="btn primary" disabled={busy}>
+          <button className="btn primary" disabled={busy || !editor.canSave}>
             {project ? 'Save changes' : 'Create project'}
           </button>
         </div>
@@ -84,10 +95,13 @@ export function Invite({ project, close }) {
   const { projects } = useWorkspace();
   const p = projects.find((x) => x._id === project._id);
   const search = useDelayed(value.trim());
+  const complete = search === value.trim() && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(search);
   const query = useQuery({
     queryKey: ['candidates', project._id, search, p?.revision],
-    enabled: search.length >= 2 && !!p,
-    queryFn: ({ signal }) => get('/projects/' + project._id + '/candidates', { search }, signal),
+    enabled: complete && !!p,
+    queryFn: async ({ signal }) =>
+      (await api.post('/projects/' + project._id + '/candidates', { email: search }, { signal })).data,
+    gcTime: 0,
   });
   async function add(u) {
     adding(true);
@@ -102,9 +116,9 @@ export function Invite({ project, close }) {
   }
   return (
     <Modal label={'Invite to ' + project.name} close={close}>
-      <SearchField value={value} set={set} placeholder="Search by name or email" />
-      {search.length < 2 ? (
-        <p>Find an existing DevLog account. Type at least two characters.</p>
+      <SearchField value={value} set={set} placeholder="Account email" email />
+      {!complete ? (
+        <p>Enter the full email of an existing DevLog account.</p>
       ) : query.isPending ? (
         <p>Searching…</p>
       ) : query.isError ? (
@@ -114,7 +128,7 @@ export function Invite({ project, close }) {
           <div className="person" key={u._id}>
             <Avatar user={u} />
             <strong>{u.name}</strong>
-            <small>{u.email}</small>
+
             <button className="btn" onClick={() => add(u)} disabled={busy}>
               <Plus size={14} />
               Add

@@ -19,7 +19,7 @@ import {
   Menu,
 } from 'lucide-react';
 import { Workspace, useLive } from '../hooks/data';
-import { api, get, cache } from '../utils/api';
+import { api, get, cache, clearPrivateQueries } from '../utils/api';
 import { pathFor } from '../utils/config';
 import { Avatar, ProjectIcon, Logo, Failure, Skeleton, Modal } from './Kit';
 import { ProjectForm, Invite } from './ProjectForms';
@@ -42,7 +42,7 @@ export default function Shell({ user, toggle, dark }) {
   const [signingOut, signing] = useState('');
   const pref = 'stars:' + user._id;
   const [stars, setStars] = useState(() => JSON.parse(localStorage.getItem(pref) || '[]'));
-  const live = useLive();
+  const connection = useLive();
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 901px)');
     const dismiss = (event) => {
@@ -54,7 +54,6 @@ export default function Shell({ user, toggle, dark }) {
   const dashboard = useQuery({
     queryKey: ['dashboard'],
     queryFn: ({ signal }) => get('/dashboard', {}, signal),
-    refetchInterval: live ? false : 30000,
   });
   const projects = dashboard.data?.projects;
   const project = projects?.find((p) => p._id === projectId);
@@ -105,7 +104,7 @@ export default function Shell({ user, toggle, dark }) {
         return;
       }
     }
-    cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
+    clearPrivateQueries();
     go('/login', { replace: true });
     cache.resetQueries({ queryKey: ['session'] });
   }
@@ -118,8 +117,9 @@ export default function Shell({ user, toggle, dark }) {
   const sorted = projects
     .slice()
     .sort((a, b) => Number(stars.includes(b._id)) - Number(stars.includes(a._id)));
+  const target = projects.find((p) => p._id === dialog?.p?._id);
   const close = () => open(null);
-  const workspace = { user, projects, project, create, open, live, star, stars };
+  const workspace = { user, projects, project, create, open, star, stars };
   return (
     <Workspace.Provider value={workspace}>
       <div className={'shell ' + (collapsed ? 'collapsed ' : '') + (menu ? 'menu-open' : '')}>
@@ -227,9 +227,9 @@ export default function Shell({ user, toggle, dark }) {
               )}
               <strong className="truncate">{title}</strong>
             </div>
-            <div className={'live ' + (live ? 'connected' : '')}>
+            <div role="status" className={'live ' + (connection === 'Live' ? 'connected' : '')}>
               <i />
-              {live ? 'Live' : 'Reconnecting'}
+              {connection}
             </div>
             <button className="btn primary" onClick={() => create()}>
               <Plus size={17} strokeWidth={2.3} />
@@ -251,11 +251,16 @@ export default function Shell({ user, toggle, dark }) {
         </main>
       </div>
       {dialog?.type === 'issue' && <CreateIssue initial={dialog} close={close} />}
-      {dialog?.type === 'project' && (
+      {dialog?.type === 'project' && (!dialog.p || target) && (
         <ProjectForm
-          project={dialog.p}
+          project={target}
           close={close}
           saved={(p) => {
+            if (!dialog.p)
+              cache.setQueryData(['dashboard'], (data) => ({
+                ...data,
+                projects: [{ ...p, counts: {} }, ...data.projects.filter((x) => x._id !== p._id)],
+              }));
             toast.success(dialog.p ? 'Project updated' : 'Project created');
             if (dialog.thenIssue) open({ type: 'issue', p });
             else {
@@ -265,7 +270,7 @@ export default function Shell({ user, toggle, dark }) {
           }}
         />
       )}
-      {dialog?.type === 'invite' && <Invite project={dialog.p} close={close} />}
+      {dialog?.type === 'invite' && target && <Invite project={target} close={close} />}
       {dialog?.type === 'help' && (
         <Modal label="Keyboard shortcuts" close={close}>
           {Object.entries({

@@ -27,6 +27,7 @@ async function initialize() {
     { $set: { revision: 0 } },
     { timestamps: false }
   );
+  await Issue.updateMany({ __v: { $exists: false } }, { $set: { __v: 0 } }, { timestamps: false });
   if (!(await Sequence.exists({ _id: 'DL' }))) {
     const [last] = await Issue.aggregate([
       { $match: { issueId: /^DL-[0-9]+$/ } },

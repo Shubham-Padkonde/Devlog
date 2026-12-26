@@ -8,7 +8,7 @@
     "dev:client": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
     "test": "npm --prefix server test",
-    "demo": "npm run build && npm --prefix server run demo",
+    "demo": "npm --prefix client run build -- --mode demo --outDir dist-demo && npm --prefix server run demo",
     "install:all": "npm --prefix server ci && npm --prefix client ci"
   },
   "license": "ISC"

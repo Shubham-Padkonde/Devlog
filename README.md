@@ -16,7 +16,7 @@ npm run install:all
 npm run demo
 ```
 
-Open http://localhost:3000. The first start downloads MongoDB 8.0.12 for a temporary single-node replica set. If MongoDB is already installed, export `MONGOMS_SYSTEM_BINARY` with its absolute executable path. The sample accounts, projects and activity disappear when the process stops. Run this on a trusted development machine. Anyone who can connect can act as the demo project owner. The production entry point has no demo route.
+Open http://127.0.0.1:3000. The demo binds to IPv4 loopback. It uses a separate client build in `client/dist-demo`. The first start downloads MongoDB 8.0.12 for a temporary single-node replica set. If MongoDB is already installed, export `MONGOMS_SYSTEM_BINARY` with its absolute executable path. The sample accounts, projects and activity disappear when the process stops. Run this on a trusted development machine. Anyone who can connect can act as the demo project owner. The standard client build and production server exclude demo access. For an interview over HTTPS, use the [single-origin setup](docs/operations.md#one-origin-for-an-interview).
 
 ## Test
 
@@ -31,14 +31,14 @@ npx playwright install chromium
 npm run e2e
 ```
 
-To use an existing Chromium installation, set `CHROMIUM_PATH` instead of downloading the browser. Tests create their own temporary MongoDB databases. Set `TEST_REDIS_URL` to an isolated Redis instance to exercise cross-server events and shared limits. Use a fresh Redis database for each test run. To include the queued backup and restore test, set `TEST_BACKUP=1` and install MongoDB Database Tools on PATH.
+To use an existing Chromium installation, set `CHROMIUM_PATH` instead of downloading the browser. Tests create their own temporary MongoDB databases. Set `TEST_REDIS_URL` to an isolated Redis instance to exercise cross-server events and shared limits. Use a fresh Redis database for each test run. To include the queued backup and restore test, also set `TEST_BACKUP=1` and install MongoDB Database Tools on PATH. GitHub Actions runs this in a separate job with its own Redis service. The local Redis disconnection test uses a TCP proxy with a `redis://` test URL.
 
 ## How work is shared
 
-- A project creator owns the project and can edit its details, manage membership and delete issues. Members can read, create, comment, edit, assign and move issues. Invitations add existing accounts immediately.
-- HTTP saves changes. MongoDB transactions serialize changes to a project with its revision. A move rewrites affected ranks, which suits small team boards. A stale move returns a conflict and the client reloads current order.
-- Socket.IO sends refresh signals to authenticated members. The server decides which rooms a connection joins. The client reconciles on connection, focus and successful writes. When disconnected, it also polls.
-- The dashboard summarizes current status. A comment on a completed issue does not change completion counts. The board and My issues use cursor pagination. Sorting applies to loaded issues. Load all pages to enable drag.
+- A project creator owns the project and can edit its details, manage membership and delete issues. Members can read, create, comment, edit, assign and move issues. Only owners can look up an existing account by full email and add it immediately. Member lists show names and avatars.
+- HTTP saves changes. MongoDB transactions serialize changes to a project with its revision. A move rewrites affected ranks, which suits small team boards. A stale move returns a conflict and the client reloads current order. Issue and project editors patch changed fields and ask the user to resolve competing edits. Deletion checks the version from confirmation time.
+- Socket.IO sends refresh signals to authenticated members. The server decides which rooms a connection joins. The client reconciles on connection, focus and successful writes. Live requires an open connection and synchronized active queries. Lost updates, reconnects and failed reads trigger fresh snapshots. Saving works over HTTP without a socket.
+- The dashboard summarizes current status. A comment on a completed issue does not change completion counts. The board and My issues use cursor pagination. The server sorts before paging and counts all matches. Drag requires every page, manual order and no filters. A changed project revision invalidates the cursor.
 - New passwords use Argon2id. Successful legacy bcrypt sign-in upgrades the hash. An eight-hour HttpOnly session cookie is shared across tabs. Sign out everywhere invalidates the user's sessions.
 
 ## Try a workflow

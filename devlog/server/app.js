@@ -9,16 +9,16 @@ const { initSocket } = require('./socket/socket');
 const { verify } = require('./middleware/verifyToken');
 const auth = require('./routes/auth');
 
-async function createApp({ demoUser, redisUrl = process.env.REDIS_URL } = {}) {
+async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clientDir = 'dist' } = {}) {
+  const { origin, hops, production } = require('./services/config').configuration({
+    ...process.env,
+    REDIS_URL: redisUrl,
+  });
+  if (production && (mountFixtures || clientDir !== 'dist')) throw Error('Fixtures disabled');
   const app = express();
   const server = http.createServer(app);
-  const origin = process.env.CLIENT_URL;
-  if (!origin || process.env.JWT_SECRET?.length < 32)
-    throw Error('Set CLIENT_URL and a strong JWT_SECRET (32+ characters).');
-  if (process.env.NODE_ENV === 'production' && (!origin.startsWith('https://') || demoUser))
-    throw Error('HTTPS required and demo disabled in production.');
   const origins = [origin];
-  if (demoUser) origins.push('http://localhost:3000', 'http://127.0.0.1:3000');
+  if (mountFixtures) origins.push('http://localhost:3000', 'http://127.0.0.1:3000');
   const io = new Server(server, {
     transports: ['websocket'],
     maxHttpBufferSize: 16384,
@@ -26,7 +26,7 @@ async function createApp({ demoUser, redisUrl = process.env.REDIS_URL } = {}) {
   });
   initSocket(io);
   const rt = await runtime(io, redisUrl);
-  if (process.env.TRUST_PROXY_HOPS) app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS));
+  if (hops) app.set('trust proxy', hops);
   server.requestTimeout = 20000;
   server.headersTimeout = 10000;
   server.setTimeout(25000);
@@ -41,8 +41,8 @@ async function createApp({ demoUser, redisUrl = process.env.REDIS_URL } = {}) {
     })
   );
   app.use(require('compression')({ threshold: 768 }));
-  app.get('/api/health', (_req, res) => {
-    const ok = mongoose.connection.readyState === 1 && rt.ready();
+  app.get('/api/health', async (_req, res) => {
+    const ok = mongoose.connection.readyState === 1 && (await rt.ready());
     res.status(ok ? 200 : 503).json({ status: ok ? 'ok' : 'unavailable' });
   });
   app.get('/metrics', async (req, res) => {
@@ -72,22 +72,14 @@ async function createApp({ demoUser, redisUrl = process.env.REDIS_URL } = {}) {
   app.use('/api', (req, res, next) =>
     ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? next() : writes(req, res, next)
   );
-  if (demoUser) {
-    app.use('/api/auth/me', (_req, res, next) => {
-      res.set('X-DevLog-Demo', '1');
-      next();
-    });
-    app.post('/api/demo', async (req, res) =>
-      auth.signIn(res, await require('./models/User').findById(demoUser))
-    );
-  }
+  mountFixtures?.(app);
   app.use('/api/auth', auth.router);
   app.use('/api', verify);
   app.get('/api/dashboard', require('./routes/dashboard'));
   app.use('/api/projects', require('./routes/projects'));
   app.use('/api/issues', require('./routes/issues'));
   app.use('/api', (_req, res) => res.sendStatus(404));
-  const dist = path.resolve(__dirname, '../client/dist');
+  const dist = path.resolve(__dirname, '../client', clientDir);
   app.use(express.static(dist, { index: false }));
   app.get('/{*path}', (req, res) => res.sendFile(path.join(dist, 'index.html')));
   app.use((err, req, res, _next) => {
@@ -105,7 +97,7 @@ async function createApp({ demoUser, redisUrl = process.env.REDIS_URL } = {}) {
     server,
     close: async () => {
       await io.close();
-      rt.close();
+      await rt.close();
     },
   };
 }

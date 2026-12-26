@@ -148,7 +148,7 @@ export function Modal({ label, close, children, drawer = false }) {
     </dialog>
   );
 }
-export function SearchField({ value, set, placeholder = 'Search issues' }) {
+export function SearchField({ value, set, placeholder = 'Search issues', email = false }) {
   const ref = useRef(null);
   useEffect(() => {
     function focus(e) {
@@ -173,7 +173,9 @@ export function SearchField({ value, set, placeholder = 'Search issues' }) {
         onChange={(e) => set(e.target.value)}
         aria-label={placeholder}
         placeholder={placeholder}
-        maxLength="80"
+        maxLength={email ? 254 : 80}
+        type={email ? 'email' : 'text'}
+        data-focus={email ? true : undefined}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             set('');
@@ -186,7 +188,7 @@ export function SearchField({ value, set, placeholder = 'Search issues' }) {
           <X size={14} />
         </button>
       ) : (
-        <kbd>/</kbd>
+        !email && <kbd>/</kbd>
       )}
     </label>
   );
@@ -253,4 +255,25 @@ export function Skeleton({ board = false }) {
       ))}
     </div>
   );
+}
+
+export function Conflicts({ editor, members = [] }) {
+  function display(name, value) {
+    if (name === 'assignee')
+      return value ? members.find((m) => m._id === value)?.name || 'Former member' : 'Unassigned';
+    return value || 'Empty';
+  }
+  return editor.conflicts.map((name) => (
+    <section className="conflict" key={name} aria-label={'Resolve ' + name} aria-live="polite">
+      <strong>Both editors changed {name === 'due' ? 'the due date' : 'the ' + name}.</strong>
+      <p>Server · {display(name, editor.server[name])}</p>
+      <p>Your draft · {display(name, editor.values[name])}</p>
+      <button type="button" className="btn" onClick={() => editor.resolve(name, false)}>
+        Use server
+      </button>
+      <button type="button" className="btn" onClick={() => editor.resolve(name, true)}>
+        Keep mine
+      </button>
+    </section>
+  ));
 }

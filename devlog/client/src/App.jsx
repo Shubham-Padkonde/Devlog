@@ -28,7 +28,7 @@ export default function App() {
       />
       {auth.isPending ? (
         <Skeleton />
-      ) : auth.isError ? (
+      ) : auth.isError && !user ? (
         <Failure retry={auth.refetch} message="Unable to check your session." />
       ) : !user ? (
         <Auth

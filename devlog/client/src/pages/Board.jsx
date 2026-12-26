@@ -59,13 +59,13 @@ function Card({ issue, select }) {
     </div>
   );
 }
-function Column({ value, items, disabled, select }) {
+function Column({ value, count, items, disabled, select }) {
   const { create } = useWorkspace();
   return (
     <section className="column" aria-label={statuses[value]}>
       <header>
         <Status value={value} />
-        <span className="count">{items.length}</span>
+        <span className="count">{count}</span>
         <button
           className="icon-btn"
           aria-label={'Add issue to ' + statuses[value]}
@@ -142,16 +142,6 @@ function Rows({ issues, select, mine }) {
 }
 
 const sorts = { manual: 'Manual order', priority: 'Priority', due: 'Due date', new: 'Newest first' };
-function compare(sort) {
-  const ranking = Object.keys(priorities);
-  if (sort === 'priority') return (a, b) => ranking.indexOf(a.priority) - ranking.indexOf(b.priority);
-  if (sort === 'due') return (a, b) => (a.due || 'z').localeCompare(b.due || 'z');
-  if (sort === 'new') return (a, b) => b._id.localeCompare(a._id);
-  return (a, b) =>
-    Object.keys(statuses).indexOf(a.status) - Object.keys(statuses).indexOf(b.status) ||
-    a.order - b.order ||
-    a._id.localeCompare(b._id);
-}
 function Filters({ filters, set, mine }) {
   const { project } = useWorkspace();
   const count = Object.keys(filters).length;
@@ -236,12 +226,15 @@ export default function Board({ mine = false }) {
   const [sort, order] = useState(mine ? 'new' : 'manual');
   const [pending, optimistic] = useState(null);
   const [send] = useState(requestKey);
-  const query = useIssues(project?._id, { ...filters, q: q || undefined });
+  const query = useIssues(project?._id, { ...filters, sort, q: q || undefined });
   const filtered = !!(Object.keys(filters).length || q);
-  const locked = filtered || sort !== 'manual' || query.hasNextPage;
-  const items = pending || query.data?.pages.flatMap((p) => p.items).sort(compare(sort)) || [];
+  const locked = filtered || !!search.trim() || sort !== 'manual' || query.hasNextPage || query.isError;
+  const counts = query.data?.pages[0]?.counts || {};
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
+  const items = pending || query.data?.pages.flatMap((p) => p.items) || [];
   const groups = Object.keys(statuses).map((value) => ({
     value,
+    count: pending ? items.filter((i) => i.status === value).length : counts[value] || 0,
     items: items.filter((i) => i.status === value),
   }));
   function select(issue) {
@@ -362,6 +355,11 @@ export default function Board({ mine = false }) {
           </button>
         </div>
       )}
+      {query.hasNextPage && (
+        <div className="notice">
+          Showing {items.length} of {total} matching issues. Counts include all matches.
+        </div>
+      )}
       {query.isPending ? (
         <Skeleton board={view === 'board'} />
       ) : query.isError ? (
@@ -398,12 +396,8 @@ export default function Board({ mine = false }) {
         </DragDropContext>
       )}
       {query.hasNextPage && (
-        <button
-          className="btn more"
-          disabled={query.isFetchingNextPage}
-          onClick={() => query.fetchNextPage()}
-        >
-          Load more issues{view === 'board' ? ' to enable drag' : ''}
+        <button className="btn more" disabled={query.isFetching} onClick={() => query.fetchNextPage()}>
+          Load more issues{view === 'board' && sort === 'manual' && !filtered ? ' to enable drag' : ''}
         </button>
       )}
       {params.get('issue') && project && (

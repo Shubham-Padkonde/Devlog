@@ -20,17 +20,16 @@ USER node
 RUN node -e "require('./backup')" && mongodump --version
 CMD ["node","backup.js"]
 
+# Assemble only the runtime files in one layer. Test fixtures and the demo entry point stay out.
 FROM deps AS web
-COPY --from=frontend /app/client/dist /app/client/dist
-COPY server/models models
-COPY server/middleware middleware
-COPY server/services services
-COPY server/socket socket
-COPY server/routes routes
-COPY server/app.js server/index.js server/tracing.js ./
-RUN chmod -R a+rX package.json *.js models middleware services socket routes /app/client/dist
+RUN --mount=type=bind,source=server,target=/src \
+    --mount=type=bind,from=frontend,source=/app/client/dist,target=/ui \
+    mkdir -p /app/client/dist && cp -R /ui/. /app/client/dist/ && \
+    cp -R /src/models /src/middleware /src/services /src/socket /src/routes . && \
+    cp /src/app.js /src/index.js /src/tracing.js . && \
+    chmod -R a+rX package.json *.js models middleware services socket routes /app/client/dist
 ENV NODE_ENV=production PORT=5000
 USER node
-RUN node -e "require('./app'); require('node:fs').readFileSync('../client/dist/index.html'); require('argon2').hash('build-check').then(() => console.log('Web runtime ready'))"
+RUN test ! -e demo.js && test ! -e demoAccess.js && test ! -e seed.js && node -e "require('./app'); require('node:fs').readFileSync('../client/dist/index.html'); require('argon2').hash('build-check').then(() => console.log('Web runtime ready'))"
 EXPOSE 5000
 CMD ["node","index.js"]

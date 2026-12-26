@@ -22,8 +22,41 @@ jobs:
       - run: npm --prefix devlog run install:all
       - run: npm --prefix devlog/client run lint
       - run: npm --prefix devlog run build
+      - name: Check production assets for demo access
+        run: |
+          if grep -rE "Open demo workspace|/demo|x-devlog-demo" devlog/client/dist/assets --include="*.js" -l; then exit 1; fi
       - run: npm --prefix devlog/server test
       - run: npx playwright install --with-deps chromium
         working-directory: devlog/server
       - run: npm --prefix devlog/server run e2e
       - run: bash devlog/ops/test-release.sh
+
+  backup-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports: [6379:6379]
+    env:
+      TEST_REDIS_URL: redis://127.0.0.1:6379/4
+      TEST_BACKUP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: devlog/server/package-lock.json
+      - run: npm --prefix devlog/server ci
+      - name: Install pinned MongoDB Database Tools
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://fastdl.mongodb.org/tools/db/mongodb-database-tools-debian12-x86_64-100.12.2.tgz -o tools.tgz
+          echo "2d976c54dfad5ddcbd2c8c35d08d0f9ece72e3700b21db21c9cd907a9578d8cd  tools.tgz" | sha256sum --check
+          mkdir db-tools
+          tar xzf tools.tgz -C db-tools --strip-components=2 --wildcards '*/bin/mongodump' '*/bin/mongorestore'
+          echo "$RUNNER_TEMP/db-tools" >> "$GITHUB_PATH"
+      - name: Restore a queued archive into an isolated database
+        run: node --test test/backup.test.js
+        working-directory: devlog/server

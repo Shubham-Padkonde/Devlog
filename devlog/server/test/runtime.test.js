@@ -71,6 +71,7 @@ test(
     assert.equal(project.status, 201);
     const issue = await post('issues', { title: 'Smoke test', projectId: (await project.json())._id });
     assert.equal(issue.status, 201);
+    assert.equal((await post('demo', {})).status, 404);
     const times = [];
     for (let i = 0; i < 30; i++) {
       const start = performance.now();

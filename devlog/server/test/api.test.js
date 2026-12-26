@@ -64,7 +64,8 @@ function socket(account) {
 }
 before(async () => {
   repl = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: '8.0.12' } });
-  await mongoose.connect(repl.getUri('devlog_test'));
+  process.env.MONGO_URI = repl.getUri('devlog_test');
+  await mongoose.connect(process.env.MONGO_URI);
   await initialize();
   first = await createApp({ redisUrl: process.env.TEST_REDIS_URL || '' });
   second = process.env.TEST_REDIS_URL ? await createApp({ redisUrl: process.env.TEST_REDIS_URL }) : first;
@@ -107,10 +108,15 @@ test('Argon2id, legacy rehash, cookie sessions, CSRF and strict fields', async (
     role: 'admin',
   }).expect(400);
   await req(owner, 'post', 'auth/login', { email: {}, password }).expect(400);
-  await req(owner, 'get', 'projects/' + p._id + '/candidates?search=Th')
-    .expect(200)
-    .expect((r) => assert.equal(r.body.length, 1));
-  await req(member, 'get', 'projects/' + p._id + '/candidates?search=Th').expect(403);
+  const lookup = 'projects/' + p._id + '/candidates';
+  await req(owner, 'post', lookup, { email: 'Th' }).expect(400);
+  const result = (await req(owner, 'post', lookup, { email: stranger.email.toUpperCase() }).expect(200))
+    .body;
+  assert.equal(result.length, 1);
+  assert.deepEqual(Object.keys(result[0]).sort(), ['_id', 'avatar', 'name']);
+  await req(member, 'post', lookup, { email: stranger.email }).expect(403);
+  await req(stranger, 'post', lookup, { email: member.email }).expect(404);
+  assert(!JSON.stringify((await req(member, 'get', 'dashboard')).body).includes(owner.email));
 });
 test('owner and member permissions are enforced for every issue operation', async () => {
   const issue = (await create(p, 'One', { assignee: member._id }).expect(201)).body;
@@ -144,7 +150,7 @@ test('concurrent creates and retries allocate distinct durable IDs', async () =>
   );
   assert.equal(new Set(ids.map((i) => i.issueId)).size, 4);
   assert.deepEqual(ids.map((i) => i.order).sort(), [0, 1, 2, 3]);
-  await req(owner, 'delete', 'issues/' + ids[1]._id).expect(204);
+  await req(owner, 'delete', 'issues/' + ids[1]._id, { expectedVersion: ids[1].__v }).expect(204);
   const key = randomUUID();
   const saved = (await create(a, 'E').set('Idempotency-Key', key).expect(201)).body;
   const replay = (await create(a, 'E').set('Idempotency-Key', key).expect(201)).body;
@@ -248,3 +254,148 @@ test('auth attempts are throttled', async () => {
   }
   assert.equal(result.status, 429);
 });
+
+test('stale project patches and stale deletion confirmations cannot overwrite newer changes', async () => {
+  const a = await project(owner);
+  const path = 'projects/' + a._id;
+  await req(owner, 'put', path, { expectedRevision: 0, name: 'Updated' }).expect(200);
+  await req(owner, 'put', path, { expectedRevision: 0, description: 'Stale' }).expect(409);
+  await req(owner, 'put', path, { expectedRevision: 1, description: 'Reviewed' })
+    .expect(200)
+    .expect((r) => assert.equal(r.body.name, 'Updated'));
+  const issue = (await create(a, 'Keep')).body;
+  const url = 'issues/' + issue._id;
+  await req(owner, 'delete', url).expect(400);
+  const edited = (
+    await req(owner, 'put', url, { title: 'Updated', expectedVersion: issue.__v }).expect(200)
+  ).body;
+  await req(owner, 'delete', url, { expectedVersion: issue.__v }).expect(409);
+  assert.equal((await req(owner, 'get', url)).body.title, 'Updated');
+  const key = randomUUID();
+  for (let i = 0; i < 2; i++)
+    await req(owner, 'delete', url, { expectedVersion: edited.__v })
+      .set('Idempotency-Key', key)
+      .expect(204);
+  await req(owner, 'get', url).expect(404);
+});
+
+test('simultaneous retries create one issue and return one ID', async () => {
+  const a = await project(owner);
+  const key = randomUUID();
+  const responses = await Promise.all(
+    Array.from({ length: 4 }, () => create(a, 'Once').set('Idempotency-Key', key).expect(201))
+  );
+  assert.equal(new Set(responses.map((r) => r.body._id)).size, 1);
+  assert.equal(await Issue.countDocuments({ project: a._id }), 1);
+});
+
+test('65 issues sort globally, count every column, use deterministic ties and reject changed pages', async () => {
+  const a = await project(owner);
+  const rows = await Issue.insertMany(
+    Array.from({ length: 65 }, (_, i) => ({
+      title: 'Ordered ' + i,
+      issueId: 'TEST-' + i,
+      project: a._id,
+      reporter: owner._id,
+      assignee: owner._id,
+      order: i === 1 ? 0 : i + 1,
+      priority: i === 0 ? 'critical' : 'low',
+      status: i === 64 ? 'done' : 'backlog',
+      due: i === 2 ? '2025-01-01' : '',
+      createdAt: new Date(1700000000000 + i * 1000),
+    }))
+  );
+  const base = 'issues?projectId=' + a._id;
+  let next;
+  for (const [sort, first] of Object.entries({ manual: 1, priority: 0, due: 2, new: 64 })) {
+    const route = base + '&sort=' + sort;
+    const page = (await req(owner, 'get', route).expect(200)).body;
+    assert.equal(page.items.length, 60);
+    assert.equal(page.items[0]._id, rows[first].id);
+    assert.deepEqual(page.counts, { backlog: 64, done: 1 });
+    next = page.next;
+    const end = (await req(owner, 'get', route + '&cursor=' + next).expect(200)).body;
+    assert.equal(end.next, null);
+    const all = [...page.items, ...end.items].map((i) => i._id);
+    assert.equal(all.length, 65);
+    assert.deepEqual(new Set(all), new Set(rows.map((i) => i.id)));
+    assert.deepEqual((await req(owner, 'get', route + '&cursor=' + next)).body.items, end.items);
+  }
+  await req(owner, 'get', base + '&cursor=bad').expect(400);
+  await req(owner, 'get', base + '&sort=due&cursor=' + next).expect(409);
+  await create(a, 'Changed').expect(201);
+  await req(owner, 'get', base + '&sort=new&cursor=' + next).expect(409);
+});
+
+test(
+  'Redis readiness fails for each connection and fan-out recovers after reconnect',
+  {
+    skip: !process.env.TEST_REDIS_URL?.startsWith('redis://'),
+    timeout: 45000,
+  },
+  async (t) => {
+    const net = require('node:net');
+    const { once: listen } = require('node:events');
+    const upstream = new URL(process.env.TEST_REDIS_URL);
+    const port = Number(upstream.port || 6379);
+    const connections = new Set();
+    let blocked = false;
+    // Disconnect only this replica's clients. Never stop or reconfigure the shared test Redis.
+    const proxy = net.createServer((socket) => {
+      if (blocked) return socket.destroy();
+      const redis = net.connect(port, upstream.hostname);
+      connections.add(socket);
+      socket.on('error', () => socket.destroy());
+      redis.on('error', () => redis.destroy());
+      socket.on('close', () => {
+        connections.delete(socket);
+        redis.destroy();
+      });
+      redis.on('close', () => socket.destroy());
+      socket.pipe(redis).pipe(socket);
+    });
+    proxy.listen(0, '127.0.0.1');
+    await listen(proxy, 'listening');
+    let replica, client;
+    t.after(async () => {
+      client?.disconnect();
+      await replica?.close();
+      for (const connection of connections) connection.destroy();
+      proxy.close();
+    });
+    const address = new URL(upstream);
+    address.hostname = '127.0.0.1';
+    address.port = String(proxy.address().port);
+    replica = await createApp({ redisUrl: address.href });
+    replica.server.listen(0, '127.0.0.1');
+    await listen(replica.server, 'listening');
+    const target = http(replica.server);
+    client = io('http://127.0.0.1:' + replica.server.address().port, {
+      transports: ['websocket'],
+      extraHeaders: { Cookie: owner.cookie, Origin: process.env.CLIENT_URL },
+    });
+    await once(client, 'connect');
+    await target.get('/api/health').expect(200);
+    assert.equal(connections.size, 3);
+    for (const connection of [...connections]) {
+      blocked = true;
+      const degraded = once(client, 'degraded');
+      connection.destroy();
+      await degraded;
+      await target.get('/api/health').expect(503);
+      const restored = once(client, 'resync');
+      blocked = false;
+      await restored;
+      await target.get('/api/health').expect(200);
+    }
+    const inbound = once(client, 'changed');
+    const created = await project(owner, 'Recovery');
+    assert.equal((await inbound).project, created._id);
+    const outbound = socket(owner);
+    t.after(() => outbound.disconnect());
+    await once(outbound, 'connect');
+    const seen = once(outbound, 'changed');
+    await req(owner, 'post', 'issues', { projectId: created._id, title: 'Recovered' }, target).expect(201);
+    assert.equal((await seen).project, created._id);
+  }
+);

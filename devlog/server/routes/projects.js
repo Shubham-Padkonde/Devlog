@@ -3,10 +3,10 @@ const { z } = require('zod');
 const Project = require('../models/Project');
 const User = require('../models/User');
 const Issue = require('../models/Issue');
-const { projectFor, id, name, text, search, escape, fail } = require('../services/access');
+const { projectFor, id, name, text, fail } = require('../services/access');
 const write = require('../services/write');
 
-const fields = 'name email avatar';
+const fields = 'name avatar';
 const schema = z.strictObject({
   name,
   description: text.optional(),
@@ -34,15 +34,13 @@ router.post('/', async (req, res) => {
   res.status(201).json(await populate(await projectFor(req.user, resource)));
 });
 
-router.get('/:id/candidates', async (req, res) => {
+router.post('/:id/candidates', async (req, res) => {
   const p = await projectFor(req.user, req.params.id, true);
-  const value = search.min(2).parse(req.query.search);
-  const pattern = new RegExp('^' + escape(value), 'i');
-  res.json(
-    await User.find({ _id: { $nin: p.members }, $or: [{ name: pattern }, { email: pattern }] })
-      .select(fields)
-      .limit(8)
-  );
+  const { email } = z
+    .strictObject({ email: z.string().trim().toLowerCase().max(254).email() })
+    .parse(req.body);
+  const match = await User.findOne({ email, _id: { $nin: p.members } }).select(fields);
+  res.json(match ? [match] : []);
 });
 
 async function change(req, res, handler) {
@@ -57,7 +55,13 @@ async function change(req, res, handler) {
 }
 router.put('/:id', (req, res) =>
   change(req, res, (p) => {
-    p.set(schema.parse(req.body));
+    const { expectedRevision, ...patch } = schema
+      .partial()
+      .extend({ expectedRevision: z.int().nonnegative() })
+      .parse(req.body);
+    if (expectedRevision !== p.revision)
+      fail(409, 'Project changed. Review the latest version before saving.');
+    p.set(patch);
   })
 );
 router.post('/:id/members', (req, res) =>

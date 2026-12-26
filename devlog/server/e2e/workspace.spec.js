@@ -21,10 +21,14 @@ test.beforeAll(async () => {
   const port = 5200 + (process.pid % 10000);
   url = process.env.CLIENT_URL = 'http://127.0.0.1:' + port;
   repl = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: '8.0.12' } });
-  await mongoose.connect(repl.getUri('devlog_demo'));
+  process.env.MONGO_URI = repl.getUri('devlog_demo');
+  await mongoose.connect(process.env.MONGO_URI);
   await require('../services/db').initialize();
   const demoUser = await require('../seed')();
-  app = await require('../app').createApp({ demoUser, redisUrl: '' });
+  app = await require('../app').createApp({
+    mountFixtures: require('../demoAccess')(demoUser),
+    redisUrl: '',
+  });
   await new Promise((resolve) => app.server.listen(port, '127.0.0.1', resolve));
 });
 test.afterAll(async () => {
@@ -32,9 +36,13 @@ test.afterAll(async () => {
   await mongoose.disconnect();
   await repl?.stop();
 });
+async function fixtureSession(page) {
+  expect((await page.request.post(url + '/api/demo', { headers: { 'X-DevLog': '1' } })).ok()).toBe(true);
+}
 test.beforeEach(async ({ page }) => {
   errors.length = 0;
   page.on('pageerror', (err) => errors.push(err.message));
+  await fixtureSession(page);
   await page.goto(url);
   await expect(page.locator('.card')).toHaveCount(
     await Issue.countDocuments({
@@ -81,6 +89,7 @@ test('same-lane keyboard drag persists, two clients converge and reconnect', asy
       connection = ws;
       ws.connectToServer();
     });
+    await fixtureSession(other);
     await other.goto(url);
     await expect(other.locator('.live')).toHaveText('Live');
     const cards = (p) => p.locator('.column').first().locator('.draggable');
@@ -96,7 +105,7 @@ test('same-lane keyboard drag persists, two clients converge and reconnect', asy
     await expect(cards(page).nth(1)).toContainText(before[0]);
     await other.context().setOffline(true);
     await connection.close();
-    await expect(other.locator('.live')).toHaveText('Reconnecting', { timeout: 50000 });
+    await expect(other.locator('.live')).toHaveText('Offline', { timeout: 50000 });
     await page.locator('.card').first().click();
     await field(page, 'Status').selectOption('review');
     await expect(field(page, 'Status')).toHaveValue('review');
@@ -110,7 +119,7 @@ test('same-lane keyboard drag persists, two clients converge and reconnect', asy
 
 test('search, filter, sort, list, dark mode, invite and drawer on narrow screens', async ({ page }) => {
   await button(page, 'Invite').click();
-  await field(page, 'Search by name or email').fill('Leo');
+  await field(page, 'Account email').fill('leo@example.test');
   await button(page, 'Add').click();
   await expect(page.locator('dialog')).toHaveCount(0);
   await page.getByRole('switch', { name: 'Dark mode' }).click();
@@ -174,6 +183,11 @@ test('logout, new account, first project and first issue without a socket', asyn
   await page.getByRole('link', { name: 'Solo project', exact: true }).click();
   await expect(page.locator('.card')).toContainText('Fresh issue');
   await page.locator('.card').click();
+  await button(page, 'Edit').click();
+  await field(page, 'Title').fill('Edited without a socket');
+  await button(page, 'Save changes').click();
+  await expect(page.locator('dialog h1')).toHaveText('Edited without a socket');
+  await expect(page.locator('.live')).toHaveText('Reconnecting');
   await button(page, 'Delete issue').click();
   await button(page, 'Delete').click();
   await expect(page.locator('.card')).toHaveCount(0);

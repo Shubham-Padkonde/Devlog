@@ -58,6 +58,32 @@ function circuit(redis) {
 
 async function runtime(io, url) {
   let redis, pub, sub;
+  let healthy = true;
+  const clients = [];
+  function health(ok) {
+    if (healthy !== ok) io.local.emit(ok ? 'resync' : 'degraded');
+    healthy = ok;
+    return ok;
+  }
+  async function ready() {
+    if (!url) return true;
+    if (clients.some((client) => client.status !== 'ready')) return health(false);
+    // Subscriber-mode Redis allows PING. Bound all three probes even for a half-open connection.
+    let timeout;
+    try {
+      await Promise.race([
+        Promise.all(clients.map((client) => client.ping())),
+        new Promise((_, reject) => {
+          timeout = setTimeout(reject, 1500);
+        }),
+      ]);
+      return health(clients.every((client) => client.status === 'ready'));
+    } catch {
+      return health(false);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   if (url) {
     redis = new Redis(url, {
       lazyConnect: true,
@@ -65,15 +91,22 @@ async function runtime(io, url) {
       commandTimeout: 1200,
       connectTimeout: 3000,
     });
-    pub = redis.duplicate({ commandTimeout: undefined });
+    pub = redis.duplicate({ commandTimeout: undefined, maxRetriesPerRequest: null });
     sub = pub.duplicate();
+    clients.push(redis, pub, sub);
     await Promise.all(
-      [redis, pub, sub].map((c) => {
+      clients.map((c) => {
+        c.on('close', () => health(false));
         c.on('error', () => log.warn('Redis connection error'));
         return c.connect();
       })
     );
     io.adapter(createAdapter(pub, sub));
+    // A ready event precedes ioredis resubscription. PING is queued behind it.
+    clients.forEach((c) => c.on('ready', () => setImmediate(ready)));
+    io.on('connection', (socket) => {
+      if (!healthy) socket.emit('degraded');
+    });
   }
   function limit(scope, max, windowMs = 60000) {
     return rateLimit({
@@ -93,8 +126,12 @@ async function runtime(io, url) {
   return {
     cache: circuit(redis),
     limit,
-    ready: () => !redis || redis.status === 'ready',
-    close: () => [pub, sub, redis].forEach((c) => c?.disconnect()),
+    ready,
+    // Socket.IO queues unsubscribe commands during io.close(). Drain these before
+    // terminating TCP, otherwise their promises can reject after shutdown.
+    close: async () => {
+      await Promise.allSettled(clients.map((c) => c.quit()));
+    },
   };
 }
 module.exports = { runtime, circuit, log, observe, prom };

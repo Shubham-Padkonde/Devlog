@@ -5,3 +5,4 @@
 **/test-results
 **/*.archive.gz
 ops
+**/dist-demo

@@ -46,7 +46,7 @@ async function write(req, perform) {
     // Personal rooms avoid stale subscriptions after access is revoked.
     const rooms = project.members.map((m) => 'user:' + m);
     req.io.to(rooms).emit('changed', { project: project.id, revision: project.revision });
-    if (removed) req.io.to('user:' + removed).emit('revoked', project.id);
+    if (removed) req.io.to('user:' + removed).emit('revoked', project.id, project.revision);
   }
   return result;
 }

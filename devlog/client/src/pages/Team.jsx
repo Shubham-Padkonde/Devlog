@@ -49,7 +49,6 @@ export default function Team() {
               <Avatar user={m} size={32} />
               <div>
                 <strong>{m.name}</strong>
-                <small>{m.email}</small>
               </div>
               <span>{p.createdBy === m._id ? 'Owner' : 'Member'}</span>
               {user._id === p.createdBy && m._id !== user._id && (
@@ -65,21 +64,24 @@ export default function Team() {
           ))}
         </section>
       ))}
-      {removing && (
-        <Modal label="Remove member" close={() => confirm(null)}>
-          <p>
-            Remove {removing.m.name} from {removing.p.name}? Their issues will become unassigned.
-          </p>
-          <div className="actions">
-            <button className="btn" onClick={() => confirm(null)}>
-              Cancel
-            </button>
-            <button className="btn danger" disabled={busy} onClick={remove}>
-              Remove
-            </button>
-          </div>
-        </Modal>
-      )}
+      {removing &&
+        projects.some(
+          (p) => p._id === removing.p._id && p.members.some((m) => m._id === removing.m._id)
+        ) && (
+          <Modal label="Remove member" close={() => confirm(null)}>
+            <p>
+              Remove {removing.m.name} from {removing.p.name}? Their issues will become unassigned.
+            </p>
+            <div className="actions">
+              <button className="btn" onClick={() => confirm(null)}>
+                Cancel
+              </button>
+              <button className="btn danger" disabled={busy} onClick={remove}>
+                Remove
+              </button>
+            </div>
+          </Modal>
+        )}
     </div>
   );
 }

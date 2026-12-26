@@ -1,8 +1,9 @@
 const router = require('express').Router();
 const { z } = require('zod');
 const Issue = require('../models/Issue');
-const Project = require('../models/Project');
-const { id, text, search, escape, fail, projectFor, issueFor } = require('../services/access');
+const list = require('../services/issueList');
+const mongoose = require('mongoose');
+const { id, text, fail, projectFor, issueFor } = require('../services/access');
 const { nextNumber } = require('../services/db');
 const write = require('../services/write');
 
@@ -17,51 +18,22 @@ const fields = {
   due: z.union([z.iso.date(), z.literal('')]),
   label: z.enum(['', 'Frontend', 'Backend', 'Design', 'Bug', 'Feature', 'DevOps', 'Docs', 'Research']),
 };
-const query = z.strictObject({
-  projectId: id.optional(),
-  cursor: id.optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(60),
-  status: status.optional(),
-  priority: priority.optional(),
-  assignee: id.optional(),
-  q: search.optional(),
-});
-async function list(req, res, mine) {
-  const params = query.parse(req.query);
-  const filter = {};
-  let revision;
-  if (mine) {
-    filter.assignee = req.user._id;
-    filter.project = { $in: await Project.find({ members: req.user._id }).distinct('_id') };
-  } else {
-    const project = await projectFor(req.user, params.projectId);
-    filter.project = project._id;
-    revision = project.revision;
-    if (params.assignee) filter.assignee = params.assignee;
-  }
-  for (const key of ['priority', 'status']) if (params[key]) filter[key] = params[key];
-  if (params.cursor) filter._id = { $lt: params.cursor };
-  if (params.q) {
-    const pattern = new RegExp(escape(params.q), 'i');
-    filter.$or = [{ title: pattern }, { issueId: pattern }, { label: pattern }];
-  }
-  const page = await Issue.find(filter)
-    .sort({ _id: -1 })
-    .limit(params.limit + 1)
-    .select('-description -comments.text -comments.user')
-    .populate('assignee', 'name avatar')
-    .lean();
-  const more = page.length > params.limit;
-  if (more) page.pop();
-  const items = page.map(({ comments, ...rest }) => ({ ...rest, commentCount: comments?.length || 0 }));
-  res.json({ items, revision, next: more ? items.at(-1)._id : null });
-}
 router.get('/mine', (req, res) => list(req, res, true));
 router.get('/', (req, res) => list(req, res, false));
 
 async function detail(user, resource) {
-  const { issue } = await issueFor(user, resource);
-  return issue.populate('assignee reporter comments.user', 'name avatar');
+  return mongoose.connection.transaction(
+    async (session) => {
+      const { issue, project } = await issueFor(user, resource, false, session);
+      await issue.populate({
+        path: 'assignee reporter comments.user',
+        select: 'name avatar',
+        ordered: true,
+      });
+      return { ...issue.toObject(), projectRevision: project.revision };
+    },
+    { readConcern: { level: 'snapshot' } }
+  );
 }
 router.get('/:id', async (req, res) => res.json(await detail(req.user, req.params.id)));
 
@@ -168,6 +140,9 @@ router.delete('/:id', (req, res) =>
     req,
     res,
     async (issue, project, session) => {
+      const { expectedVersion } = z.strictObject({ expectedVersion: version }).parse(req.body);
+      if (expectedVersion !== issue.__v)
+        fail(409, 'Issue changed. Review the latest version and confirm deletion again.');
       await reorder(project, issue.status, issue, null, session);
       await issue.deleteOne({ session });
     },

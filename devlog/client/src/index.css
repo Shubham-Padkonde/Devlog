@@ -1328,8 +1328,22 @@ select {
   border-radius: 8px;
   overflow-wrap: anywhere;
 }
-.conflict details {
-  margin: 12px 0;
+.conflict p {
+  white-space: pre-wrap;
+  margin: 10px 0;
+}
+.drawer fieldset {
+  display: grid;
+  gap: 16px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .live {
+    font-size: 11px;
+    gap: 5px;
+  }
 }
 .conflict button {
   margin-right: 6px;
@@ -1549,7 +1563,6 @@ select {
     gap: 10px;
   }
   .topbar kbd,
-  .live,
   .bread > :not(strong),
   .bread:before {
     display: none;
