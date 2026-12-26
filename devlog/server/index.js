@@ -1,19 +1,25 @@
 require('dotenv').config({ quiet: true });
 const { configuration } = require('./services/config');
 
+let stage = 'configuration';
 async function start() {
   const { mongo, port } = configuration();
+  stage = 'dependencies';
   const tracing = require('./tracing');
   const mongoose = require('mongoose');
   const { createApp } = require('./app');
   const { initialize } = require('./services/db');
   const { log } = require('./services/runtime');
+  stage = 'database connection';
+  mongoose.set('maxTimeMS', 12000);
   await mongoose.connect(mongo, {
     serverSelectionTimeoutMS: 5000,
     socketTimeoutMS: 15000,
-    timeoutMS: 12000,
+    waitQueueTimeoutMS: 12000,
   });
-  await initialize();
+  stage = 'database initialization';
+  await initialize({ allowBackfill: process.env.ALLOW_LEGACY_BACKFILL === '1' });
+  stage = 'web server and Redis';
   const { server, close } = await createApp();
   server.on('error', () => {
     log.error('Unable to listen on configured port');
@@ -30,9 +36,18 @@ async function start() {
   process.once('SIGINT', stop);
 }
 start().catch((err) => {
-  const message = /^Invalid configuration for [A-Z_]+$/.test(err.message)
-    ? err.message
-    : 'Check database, session and Redis configuration';
-  console.error(JSON.stringify({ level: 'error', message }));
+  // Driver messages may contain credentials, hostnames or user data.
+  let message = 'Startup failed';
+  const code = err.code ?? err.cause?.code;
+  if (stage === 'configuration' && /^Invalid configuration for [A-Z_]+$/.test(err.message)) {
+    message = err.message;
+  } else if (stage === 'database initialization' && code === 'LEGACY_VERSIONS') {
+    message = 'Legacy version migration required. See docs/operations.md';
+  } else if (stage === 'database connection') {
+    if (['ENOTFOUND', 'ENODATA', 'EAI_AGAIN'].includes(code)) message = 'MongoDB DNS lookup failed';
+    else if (code === 18 || code === 8000) message = 'Check MongoDB authentication and permissions';
+    else if (err.name === 'MongooseServerSelectionError') message = 'MongoDB server selection failed';
+  }
+  console.error(JSON.stringify({ level: 'error', stage, message }));
   process.exit(1);
 });

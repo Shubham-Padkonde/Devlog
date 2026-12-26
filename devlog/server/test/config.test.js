@@ -56,3 +56,18 @@ test('invalid startup exits before any database connection or listener', () => {
   assert.match(result.stderr, /Invalid configuration for JWT_SECRET/);
   assert.doesNotMatch(result.stdout + result.stderr, /hidden-test-value|listening|mongodb:\/\//i);
 });
+test('a failed MongoDB lookup identifies the stage without printing connection details', () => {
+  const result = spawnSync(process.execPath, ['-e', `
+    require('mongoose').connect = async (uri) => {
+      throw Object.assign(new Error('querySrv ' + uri), { code: 'ENOTFOUND' });
+    };
+    require('./index');
+  `], { encoding: 'utf8', timeout: 10000, env: base });
+  assert.equal(result.status, 1);
+  assert.deepEqual(JSON.parse(result.stderr), {
+    level: 'error',
+    stage: 'database connection',
+    message: 'MongoDB DNS lookup failed',
+  });
+  assert.doesNotMatch(result.stdout + result.stderr, /127\.0\.0\.1|listening|mongodb:\/\//i);
+});

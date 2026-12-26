@@ -14,7 +14,7 @@ const Receipt = mongoose.model(
   })
 );
 
-async function initialize() {
+async function initialize({ allowBackfill = false } = {}) {
   await Promise.all([Issue, Project, User, Sequence, Receipt].map((model) => model.init()));
   const hello = await mongoose.connection.db.admin().command({ hello: 1 });
   if (!hello.setName && hello.msg !== 'isdbgrid') throw Error('MongoDB replica set required');
@@ -22,12 +22,14 @@ async function initialize() {
   if (!indexes.some((i) => i.unique && i.key.issueId === 1 && Object.keys(i.key).length === 1)) {
     throw Error('Missing unique issueId index');
   }
-  await Project.updateMany(
-    { revision: { $exists: false } },
-    { $set: { revision: 0 } },
-    { timestamps: false }
-  );
-  await Issue.updateMany({ __v: { $exists: false } }, { $set: { __v: 0 } }, { timestamps: false });
+  const unversionedProjects = { revision: { $exists: false } };
+  const unversionedIssues = { __v: { $exists: false } };
+  if (allowBackfill) {
+    await Project.updateMany(unversionedProjects, { $set: { revision: 0 } }, { timestamps: false });
+    await Issue.updateMany(unversionedIssues, { $set: { __v: 0 } }, { timestamps: false });
+  } else if ((await Project.exists(unversionedProjects)) || (await Issue.exists(unversionedIssues))) {
+    throw Object.assign(Error('Legacy version migration required'), { code: 'LEGACY_VERSIONS' });
+  }
   if (!(await Sequence.exists({ _id: 'DL' }))) {
     const [last] = await Issue.aggregate([
       { $match: { issueId: /^DL-[0-9]+$/ } },
