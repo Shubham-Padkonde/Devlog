@@ -4,6 +4,11 @@ async function startRender() {
   if (!env.RENDER_EXTERNAL_URL?.startsWith('https://')) throw Error('Missing Render origin');
   env.NODE_ENV = 'production';
   env.CLIENT_URL = new URL(env.RENDER_EXTERNAL_URL).origin;
+  if (env.DEVLOG_TEMPORARY === 'redirect') {
+    const { previewRedirect } = require('./services/legacyRedirect');
+    previewRedirect(env.RENDER_EXTERNAL_HOSTNAME).listen(Number(env.PORT ?? 5000), '0.0.0.0');
+    return;
+  }
   if (env.DEVLOG_TEMPORARY === '0') {
     // The standard server validates both the stable signing key and the database.
     // Never switch to a fresh database when the managed service is unreachable.

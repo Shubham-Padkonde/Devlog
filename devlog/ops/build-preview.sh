@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${DEVLOG_TEMPORARY:-}" in
+  redirect) exit 0 ;; # Pure Node HTTP redirect with no client, database or npm dependencies.
   0) test -n "${MONGO_URI:-}" && test -n "${JWT_SECRET:-}" || {
        echo 'Persistent storage requires MONGO_URI and JWT_SECRET' >&2
        exit 1
@@ -10,7 +11,7 @@ case "${DEVLOG_TEMPORARY:-}" in
        echo 'Refusing disposable storage with production credentials' >&2
        exit 1
      } ;;
-  *) echo 'Set DEVLOG_TEMPORARY to 0 (persistent) or 1 (disposable)' >&2; exit 1 ;;
+  *) echo 'Set DEVLOG_TEMPORARY to 0 (persistent), 1 (disposable) or redirect' >&2; exit 1 ;;
 esac
 # These are runtime credentials. Never pass them to npm scripts or Vite.
 unset MONGO_URI JWT_SECRET REDIS_URL METRICS_TOKEN OTEL_EXPORTER_OTLP_HEADERS

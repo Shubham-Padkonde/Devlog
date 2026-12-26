@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const { setTimeout: wait } = require('node:timers/promises');
 const { MongoMemoryReplSet } = require('mongodb-memory-server-core');
+const { MongoClient } = require('mongoose').mongo;
 
 const env = {
   DEVLOG_TEMPORARY: '0',
@@ -37,7 +38,7 @@ test('Render keeps accounts, sessions, projects and issues when the web instance
   const config = { ...env, MONGO_URI: database.getUri('restart_test') };
   let server;
   async function start() {
-    server = spawn(process.execPath, ['preview.js'], {
+    server = spawn(process.execPath, [config.MONGO_EXISTING_DB ? 'index.js' : 'preview.js'], {
       env: config,
       stdio: ['ignore', 'ignore', 'inherit'],
     });
@@ -76,6 +77,14 @@ test('Render keeps accounts, sessions, projects and issues when the web instance
   const project = await request('projects', { name: 'Release checks' }, 201);
   const issue = await request('issues', { projectId: project._id, title: 'Keep this issue' }, 201);
   await stop();
+  // Exercise the original service's entrypoint and the same-cluster cutover.
+  config.MONGO_URI = database.getUri('original');
+  config.MONGO_EXISTING_DB = 'misspelled';
+  config.CLIENT_URL = config.RENDER_EXTERNAL_URL;
+  const wrongDb = spawnSync(process.execPath, ['index.js'], { env: config, encoding: 'utf8', timeout: 30000 });
+  assert.equal(wrongDb.status, 1);
+  assert.match(wrongDb.stderr, /restored database verification/);
+  config.MONGO_EXISTING_DB = 'restart_test';
   await start();
   assert.equal((await request('auth/me')).user._id, user._id);
   delete headers.Cookie;
@@ -84,4 +93,12 @@ test('Render keeps accounts, sessions, projects and issues when the web instance
   assert.equal(saved._id, project._id);
   assert.equal(saved.counts.backlog, 1);
   assert.equal((await request('issues/' + issue._id)).title, issue.title);
+  const client = await MongoClient.connect(config.MONGO_URI);
+  try {
+    for (const name of ['original', 'misspelled']) {
+      assert.deepEqual(await client.db(name).listCollections().toArray(), []);
+    }
+  } finally {
+    await client.close();
+  }
 });

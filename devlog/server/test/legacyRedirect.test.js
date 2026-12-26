@@ -1,10 +1,23 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
-const { legacyRedirect } = require('../services/legacyRedirect');
+const { legacyRedirect, previewRedirect } = require('../services/legacyRedirect');
 
 const oldHost = 'devlog-ndbq.onrender.com';
 const preview = 'https://devlog-workspace-sp.onrender.com';
+
+test('the retired preview accepts health checks and directs browsers to the restored app', async () => {
+  assert.throws(() => previewRedirect(oldHost), /RENDER_EXTERNAL_HOSTNAME/);
+  const client = request(previewRedirect(new URL(preview).hostname));
+  await client.get('/api/health').expect(200, { status: 'redirect' });
+  await client.get('/api/auth/me').expect(503);
+  await client.get('/socket.io/').expect(503);
+  await client.post('/api/health').expect(503);
+  await client.post('/login').expect(503);
+  await client.get('/login?secret=private').set('Host', 'untrusted.example')
+    .expect(302).expect('Location', 'https://' + oldHost + '/login#');
+  await client.get('/projects/private').expect(302).expect('Location', 'https://' + oldHost + '/#');
+});
 
 test('the legacy redirect only runs on the original Render hostname', () => {
   for (const host of [undefined, 'localhost', new URL(preview).hostname]) {
