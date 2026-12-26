@@ -1,143 +1,184 @@
 const router = require('express').Router();
+const { z } = require('zod');
 const Issue = require('../models/Issue');
 const Project = require('../models/Project');
-const verifyToken = require('../middleware/verifyToken');
+const { id, text, search, escape, fail, projectFor, issueFor } = require('../services/access');
+const { nextNumber } = require('../services/db');
+const write = require('../services/write');
 
-router.use(verifyToken);
-
-const populateIssue = (query) =>
-  query
-    .populate('assignee', 'name email avatar')
-    .populate('reporter', 'name email avatar')
-    .populate('comments.user', 'name email avatar');
-
-// GET /api/issues?projectId=
-router.get('/', async (req, res) => {
-  try {
-    const { projectId } = req.query;
-    if (!projectId) return res.status(400).json({ message: 'projectId is required' });
-
-    const project = await Project.findById(projectId);
-    if (!project) return res.status(404).json({ message: 'Project not found' });
-    const isMember = project.members.some((m) => m.toString() === req.user._id.toString());
-    if (!isMember) return res.status(403).json({ message: 'Access denied' });
-
-    const issues = await populateIssue(
-      Issue.find({ project: projectId }).sort({ order: 1, createdAt: 1 })
-    );
-    res.json(issues);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
+const status = z.enum(Issue.schema.path('status').enumValues);
+const priority = z.enum(Issue.schema.path('priority').enumValues);
+const version = z.int().nonnegative();
+const fields = {
+  title: z.string().trim().min(1).max(200),
+  description: text,
+  priority,
+  assignee: id.nullable(),
+  due: z.union([z.iso.date(), z.literal('')]),
+  label: z.enum(['', 'Frontend', 'Backend', 'Design', 'Bug', 'Feature', 'DevOps', 'Docs', 'Research']),
+};
+const query = z.strictObject({
+  projectId: id.optional(),
+  cursor: id.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(60),
+  status: status.optional(),
+  priority: priority.optional(),
+  assignee: id.optional(),
+  q: search.optional(),
 });
+async function list(req, res, mine) {
+  const params = query.parse(req.query);
+  const filter = {};
+  let revision;
+  if (mine) {
+    filter.assignee = req.user._id;
+    filter.project = { $in: await Project.find({ members: req.user._id }).distinct('_id') };
+  } else {
+    const project = await projectFor(req.user, params.projectId);
+    filter.project = project._id;
+    revision = project.revision;
+    if (params.assignee) filter.assignee = params.assignee;
+  }
+  for (const key of ['priority', 'status']) if (params[key]) filter[key] = params[key];
+  if (params.cursor) filter._id = { $lt: params.cursor };
+  if (params.q) {
+    const pattern = new RegExp(escape(params.q), 'i');
+    filter.$or = [{ title: pattern }, { issueId: pattern }, { label: pattern }];
+  }
+  const page = await Issue.find(filter)
+    .sort({ _id: -1 })
+    .limit(params.limit + 1)
+    .select('-description -comments.text -comments.user')
+    .populate('assignee', 'name avatar')
+    .lean();
+  const more = page.length > params.limit;
+  if (more) page.pop();
+  const items = page.map(({ comments, ...rest }) => ({ ...rest, commentCount: comments?.length || 0 }));
+  res.json({ items, revision, next: more ? items.at(-1)._id : null });
+}
+router.get('/mine', (req, res) => list(req, res, true));
+router.get('/', (req, res) => list(req, res, false));
 
-// POST /api/issues
+async function detail(user, resource) {
+  const { issue } = await issueFor(user, resource);
+  return issue.populate('assignee reporter comments.user', 'name avatar');
+}
+router.get('/:id', async (req, res) => res.json(await detail(req.user, req.params.id)));
+
+function verifyAssignee(project, input) {
+  if (input.assignee && !project.members.includes(input.assignee)) fail(400, 'Select a project member.');
+}
+async function append(project, column, session) {
+  const last = await Issue.findOne({ project, status: column })
+    .sort({ order: -1 })
+    .select('order')
+    .session(session);
+  return (last?.order ?? -1) + 1;
+}
 router.post('/', async (req, res) => {
-  try {
-    const { title, description, status, priority, projectId, assignee } = req.body;
-    if (!title || !projectId)
-      return res.status(400).json({ message: 'title and projectId are required' });
-
-    const project = await Project.findById(projectId);
-    if (!project) return res.status(404).json({ message: 'Project not found' });
-    const isMember = project.members.some((m) => m.toString() === req.user._id.toString());
-    if (!isMember) return res.status(403).json({ message: 'Access denied' });
-
-    // Find max order for the target status column
-    const maxOrderDoc = await Issue.findOne({ project: projectId, status: status || 'backlog' })
-      .sort({ order: -1 })
-      .select('order');
-    const order = maxOrderDoc ? maxOrderDoc.order + 1 : 0;
-
-    const issue = await Issue.create({
-      title,
-      description,
-      status,
-      priority,
-      project: projectId,
-      assignee: assignee || null,
-      reporter: req.user._id,
-      order,
-    });
-
-    const populated = await populateIssue(Issue.findById(issue._id));
-    req.io.to(projectId).emit('issue:created', populated);
-    res.status(201).json(populated);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
+  const { projectId, ...input } = z
+    .strictObject(fields)
+    .partial()
+    .extend({
+      title: fields.title,
+      projectId: id,
+      status: status.default('backlog'),
+    })
+    .parse(req.body);
+  const resource = await write(req, async (session) => {
+    const project = await projectFor(req.user, projectId, false, session);
+    verifyAssignee(project, input);
+    project.revision++;
+    await project.save({ session });
+    const issueId = await nextNumber(session);
+    const order = await append(projectId, input.status, session);
+    const [issue] = await Issue.create(
+      [{ ...input, issueId, order, project: projectId, reporter: req.user._id }],
+      { session }
+    );
+    return { project, resource: issue.id };
+  });
+  res.status(201).json(await detail(req.user, resource));
 });
 
-// GET /api/issues/:id
-router.get('/:id', async (req, res) => {
-  try {
-    const issue = await populateIssue(Issue.findById(req.params.id));
-    if (!issue) return res.status(404).json({ message: 'Issue not found' });
-    res.json(issue);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
+async function modify(req, res, handler, deleted = false) {
+  const resource = await write(req, async (session) => {
+    const { issue, project } = await issueFor(req.user, req.params.id, deleted, session);
+    await handler(issue, project, session);
+    project.revision++;
+    await project.save({ session });
+    return { project, resource: issue.id };
+  });
+  if (deleted) return res.sendStatus(204);
+  res.json(await detail(req.user, resource));
+}
+
+async function reorder(project, column, issue, index, session) {
+  const cards = await Issue.find({ project: project._id, status: column, _id: { $ne: issue._id } })
+    .sort({ order: 1, _id: 1 })
+    .select('order status')
+    .session(session);
+  if (index !== null) {
+    if (index > cards.length) fail(409, 'Order changed. Please retry.');
+    cards.splice(index ?? cards.length, 0, issue);
   }
-});
-
-// PUT /api/issues/:id
-router.put('/:id', async (req, res) => {
-  try {
-    const { title, description, status, priority, assignee, order } = req.body;
-    const issue = await Issue.findById(req.params.id);
-    if (!issue) return res.status(404).json({ message: 'Issue not found' });
-
-    if (title !== undefined) issue.title = title;
-    if (description !== undefined) issue.description = description;
-    if (status !== undefined) issue.status = status;
-    if (priority !== undefined) issue.priority = priority;
-    if (assignee !== undefined) issue.assignee = assignee || null;
-    if (order !== undefined) issue.order = order;
-
-    await issue.save();
-    const populated = await populateIssue(Issue.findById(issue._id));
-    req.io.to(issue.project.toString()).emit('issue:updated', populated);
-    res.json(populated);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-// DELETE /api/issues/:id
-router.delete('/:id', async (req, res) => {
-  try {
-    if (req.user.role !== 'admin') {
-      return res.status(403).json({ message: 'Only admins can delete issues' });
+  const changes = [];
+  cards.forEach((card, order) => {
+    if (card.order !== order || card.status !== column) {
+      changes.push({
+        updateOne: {
+          filter: { _id: card._id },
+          update: {
+            $set: { status: column, order },
+            $inc: { __v: 1 },
+          },
+        },
+      });
     }
-    const issue = await Issue.findById(req.params.id);
-    if (!issue) return res.status(404).json({ message: 'Issue not found' });
-
-    const projectId = issue.project.toString();
-    await issue.deleteOne();
-    req.io.to(projectId).emit('issue:deleted', { _id: req.params.id });
-    res.json({ message: 'Issue deleted' });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-// POST /api/issues/:id/comments
-router.post('/:id/comments', async (req, res) => {
-  try {
-    const { text } = req.body;
-    if (!text) return res.status(400).json({ message: 'Comment text is required' });
-
-    const issue = await Issue.findById(req.params.id);
-    if (!issue) return res.status(404).json({ message: 'Issue not found' });
-
-    issue.comments.push({ user: req.user._id, text });
-    await issue.save();
-
-    const populated = await populateIssue(Issue.findById(issue._id));
-    req.io.to(issue.project.toString()).emit('comment:added', populated);
-    res.status(201).json(populated);
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
+  });
+  if (changes.length) await Issue.bulkWrite(changes, { session });
+}
+router.post('/:id/move', (req, res) =>
+  modify(req, res, async (issue, project, session) => {
+    const move = z
+      .strictObject({ status, toIndex: version.optional(), expectedRevision: version })
+      .parse(req.body);
+    if (move.expectedRevision !== project.revision)
+      fail(409, 'Board changed. Please move the issue again.');
+    if (issue.status !== move.status) await reorder(project, issue.status, issue, null, session);
+    await reorder(project, move.status, issue, move.toIndex, session);
+  })
+);
+router.put('/:id', (req, res) =>
+  modify(req, res, async (issue, project, session) => {
+    const { expectedVersion, ...input } = z
+      .strictObject(fields)
+      .partial()
+      .extend({ expectedVersion: version })
+      .parse(req.body);
+    if (expectedVersion !== issue.__v) fail(409, 'Issue changed. Review the latest version before saving.');
+    verifyAssignee(project, input);
+    issue.set(input);
+    issue.increment();
+    await issue.save({ session });
+  })
+);
+router.delete('/:id', (req, res) =>
+  modify(
+    req,
+    res,
+    async (issue, project, session) => {
+      await reorder(project, issue.status, issue, null, session);
+      await issue.deleteOne({ session });
+    },
+    true
+  )
+);
+router.post('/:id/comments', (req, res) =>
+  modify(req, res, async (issue, project, session) => {
+    const input = z.strictObject({ text: text.min(1) }).parse(req.body);
+    issue.comments.push({ user: req.user._id, text: input.text });
+    await issue.save({ session });
+  })
+);
 module.exports = router;

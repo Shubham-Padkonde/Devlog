@@ -1,55 +1,45 @@
 const router = require('express').Router();
 const jwt = require('jsonwebtoken');
+const { z } = require('zod');
 const User = require('../models/User');
-const verifyToken = require('../middleware/verifyToken');
+const { verify } = require('../middleware/verifyToken');
+const { name, fail } = require('../services/access');
 
-const signToken = (id) =>
-  jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: '7d' });
+const credentials = z.strictObject({
+  email: z.string().trim().toLowerCase().max(254).email(),
+  password: z.string().min(1).max(256),
+});
+const options = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production' || process.env.SECURE_COOKIES === 'true',
+  sameSite: 'lax',
+  path: '/',
+};
 
-// POST /api/auth/register
+function signIn(res, user) {
+  const token = jwt.sign({ sub: String(user._id), v: user.sessionVersion }, process.env.JWT_SECRET, {
+    expiresIn: '8h',
+  });
+  res.cookie('devlog', token, { ...options, maxAge: 8 * 3600 * 1000 });
+  res.json({ user: user.toPublic() });
+}
+
 router.post('/register', async (req, res) => {
-  try {
-    const { name, email, password, role } = req.body;
-    if (!name || !email || !password)
-      return res.status(400).json({ message: 'All fields are required' });
-
-    const existing = await User.findOne({ email });
-    if (existing) return res.status(409).json({ message: 'Email already in use' });
-
-    const user = await User.create({ name, email, password, role });
-    const token = signToken(user._id);
-    res.status(201).json({ token, user: user.toPublic() });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
+  const body = credentials.extend({ name, password: credentials.shape.password.min(8) }).parse(req.body);
+  const user = await User.create(body);
+  signIn(res.status(201), user);
 });
-
-// POST /api/auth/login
 router.post('/login', async (req, res) => {
-  try {
-    const { email, password } = req.body;
-    if (!email || !password)
-      return res.status(400).json({ message: 'Email and password are required' });
-
-    const user = await User.findOne({ email });
-    if (!user || !(await user.comparePassword(password)))
-      return res.status(401).json({ message: 'Invalid credentials' });
-
-    const token = signToken(user._id);
-    res.json({ token, user: user.toPublic() });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
+  const { email, password } = credentials.parse(req.body);
+  const user = await User.findOne({ email }).select('+password');
+  if (!user || !(await user.verifyPassword(password))) fail(401, 'Incorrect email or password.');
+  signIn(res, user);
 });
-
-// POST /api/auth/logout
-router.post('/logout', (_req, res) => {
-  res.json({ message: 'Logged out' });
+router.post('/logout', verify, async (req, res) => {
+  await User.updateOne({ _id: req.user._id }, { $inc: { sessionVersion: 1 } });
+  req.io.in('user:' + req.user._id).disconnectSockets(true);
+  res.clearCookie('devlog', options).sendStatus(204);
 });
+router.get('/me', verify, (req, res) => res.json({ user: req.user.toPublic() }));
 
-// GET /api/auth/me
-router.get('/me', verifyToken, (req, res) => {
-  res.json({ user: req.user });
-});
-
-module.exports = router;
+module.exports = { router, signIn };

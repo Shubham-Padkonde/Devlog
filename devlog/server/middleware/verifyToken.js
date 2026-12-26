@@ -1,20 +1,21 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { fail } = require('../services/access');
 
-const verifyToken = async (req, res, next) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : req.cookies?.token;
-  if (!token) return res.status(401).json({ message: 'Not authenticated' });
-
+async function sessionUser(token) {
+  let data;
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.id).select('-password');
-    if (!user) return res.status(401).json({ message: 'User not found' });
-    req.user = user;
-    next();
+    data = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
   } catch {
-    res.status(401).json({ message: 'Invalid or expired token' });
+    fail(401, 'Please sign in.');
   }
-};
+  const user = await User.findById(data.sub);
+  if (!user || data.v !== user.sessionVersion) fail(401, 'Session expired.');
+  return { user, expires: data.exp * 1000 };
+}
 
-module.exports = verifyToken;
+async function verify(req, res, next) {
+  req.user = (await sessionUser(req.cookies.devlog)).user;
+  next();
+}
+module.exports = { verify, sessionUser };
