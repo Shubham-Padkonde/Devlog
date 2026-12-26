@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Pencil, ArrowUpRight } from 'lucide-react';
+import { Plus, Pencil, Trash2, ArrowUpRight } from 'lucide-react';
 import { useWorkspace, useDelayed } from '../hooks/data';
 import { Empty, ProjectIcon, Status, SearchField, Faces } from '../components/Kit';
 import { pathFor, statuses } from '../utils/config';
@@ -65,13 +65,24 @@ export default function Projects({ dashboard = false }) {
               </div>
             </Link>
             {p.createdBy === user._id && (
-              <button
-                className="icon-btn"
-                aria-label={'Edit ' + p.name}
-                onClick={() => open({ type: 'project', p })}
-              >
-                <Pencil />
-              </button>
+              <div className="project-tools">
+                <button
+                  className="icon-btn"
+                  aria-label={'Edit ' + p.name}
+                  title="Edit project"
+                  onClick={() => open({ type: 'project', p })}
+                >
+                  <Pencil />
+                </button>
+                <button
+                  className="icon-btn project-trash"
+                  aria-label={'Delete project ' + p.name}
+                  title="Delete project"
+                  onClick={() => open({ type: 'project', p, deleting: true })}
+                >
+                  <Trash2 />
+                </button>
+              </div>
             )}
           </article>
         );

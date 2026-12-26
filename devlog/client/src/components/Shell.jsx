@@ -19,7 +19,7 @@ import {
   Menu,
 } from 'lucide-react';
 import { Workspace, useLive } from '../hooks/data';
-import { api, get, cache, clearPrivateQueries } from '../utils/api';
+import { api, get, cache, clearPrivateQueries, revoke } from '../utils/api';
 import { pathFor } from '../utils/config';
 import { Avatar, ProjectIcon, Logo, Failure, Skeleton, Modal } from './Kit';
 import { ProjectForm, Invite } from './ProjectForms';
@@ -251,10 +251,18 @@ export default function Shell({ user, toggle, dark }) {
         </main>
       </div>
       {dialog?.type === 'issue' && <CreateIssue initial={dialog} close={close} />}
-      {dialog?.type === 'project' && (!dialog.p || target) && (
+      {dialog?.type === 'project' && (!dialog.p || target?.createdBy === user._id) && (
         <ProjectForm
           project={target}
+          deleting={dialog.deleting}
           close={close}
+          deleted={() => {
+            revoke(target._id, target.revision + 1);
+            if (stars.includes(target._id)) star(target._id);
+            open((current) => (current?.p?._id === target._id ? null : current));
+            toast.success('Project deleted');
+            if (projectId === target._id) go('/projects', { replace: true });
+          }}
           saved={(p) => {
             if (!dialog.p)
               cache.setQueryData(['dashboard'], (data) => ({

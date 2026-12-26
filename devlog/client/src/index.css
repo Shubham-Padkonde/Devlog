@@ -1077,6 +1077,45 @@ textarea::placeholder {
 .project-row:hover {
   border-color: var(--active);
 }
+.project-tools {
+  display: flex;
+  gap: 4px;
+}
+.project-trash:hover,
+.project-trash:focus-visible,
+.btn.project-delete:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+.project-warning {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.project-delete {
+  margin-right: auto;
+}
+.btn.delete-confirm {
+  color: white;
+  background: #b7253d;
+  border-color: #ac1c34;
+}
+.btn.delete-confirm:hover {
+  background: #991b31;
+}
+@media (max-width: 460px) {
+  .project-tools .icon-btn {
+    height: 38px;
+    width: 36px;
+  }
+  .actions:has(.project-delete) {
+    flex-wrap: wrap;
+  }
+  .actions .project-delete {
+    width: 100%;
+    order: 1;
+  }
+}
 .project-row h3 {
   display: flex;
   align-items: center;

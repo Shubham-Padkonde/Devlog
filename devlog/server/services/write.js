@@ -27,9 +27,9 @@ async function write(req, perform) {
           const existing = await replay(session);
           if (existing) return existing;
         }
-        const { resource, project, removed } = await perform(session);
+        const { resource, project, removed, deletedProject } = await perform(session);
         if (receiptId) await Receipt.create([{ _id: receiptId, hash, resource }], { session });
-        notice = { project, removed };
+        notice = { project, removed, deletedProject };
         return String(resource);
       },
       { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } }
@@ -42,10 +42,11 @@ async function write(req, perform) {
     throw e;
   }
   if (notice) {
-    const { project, removed } = notice;
+    const { project, removed, deletedProject } = notice;
     // Personal rooms avoid stale subscriptions after access is revoked.
     const rooms = project.members.map((m) => 'user:' + m);
-    req.io.to(rooms).emit('changed', { project: project.id, revision: project.revision });
+    if (deletedProject) req.io.to(rooms).emit('revoked', project.id, project.revision + 1);
+    else req.io.to(rooms).emit('changed', { project: project.id, revision: project.revision });
     if (removed) req.io.to('user:' + removed).emit('revoked', project.id, project.revision);
   }
   return result;

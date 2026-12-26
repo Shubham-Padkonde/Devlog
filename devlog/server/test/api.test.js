@@ -153,12 +153,45 @@ test('owner and member permissions are enforced for every issue operation', asyn
   await req(member, 'post', 'projects/' + p._id + '/members', { userId: stranger._id }).expect(403);
   await create(p, 'Invalid assignee', { assignee: stranger._id }).expect(400);
   await req(member, 'put', url, { order: 8, expectedVersion: 0 }).expect(400);
+  await req(member, 'put', url, { status: 'done', expectedVersion: 0 }).expect(400);
+  assert.equal((await Issue.findById(issue._id)).status, 'backlog');
   await req(member, 'put', url, { title: 'Two', expectedVersion: 0 }).expect(200);
   await req(member, 'put', url, { title: 'Stale edit', expectedVersion: 0 }).expect(409);
   await req(member, 'post', url + '/comments', { text: 'OK' }).expect(200);
   await req(stranger, 'get', 'dashboard')
     .expect(200)
     .expect((r) => assert.equal(r.body.projects.length, 0));
+});
+test('only the creator can delete a project and its issues after confirming the current revision', async () => {
+  const target = await project(owner, 'Delete me');
+  const kept = await project(member, 'Keep me');
+  await add(target, member);
+  const path = 'projects/' + target._id;
+  const issue = (await create(target, 'With discussion').expect(201)).body;
+  const current = async () => (await req(owner, 'get', path).expect(200)).body.revision;
+  const original = { expectedRevision: await current() };
+  await api
+    .delete('/api/' + path)
+    .set('X-DevLog', '1')
+    .send(original)
+    .expect(401);
+  await req(member, 'delete', path, original).expect(403);
+  await req(member, 'delete', path, { ...original, createdBy: member._id }).expect(403);
+  await req(stranger, 'delete', path, original).expect(404);
+  await req(owner, 'delete', path, {}).expect(400);
+  await req(member, 'post', 'issues/' + issue._id + '/comments', { text: 'A change' }).expect(200);
+  await req(owner, 'delete', path, original).expect(409);
+  assert.equal((await Issue.findById(issue._id)).comments.length, 1);
+  await create(target, 'Another issue').expect(201);
+  const latest = { expectedRevision: await current() };
+  const key = randomUUID();
+  for (let attempt = 0; attempt < 2; attempt++)
+    await req(owner, 'delete', path, latest).set('Idempotency-Key', key).expect(204);
+  assert.equal(await Issue.countDocuments({ project: target._id }), 0);
+  await req(owner, 'get', path).expect(404);
+  await req(member, 'get', 'issues/' + issue._id).expect(404);
+  await req(member, 'get', 'projects/' + kept._id).expect(200);
+  await req(member, 'delete', 'projects/' + kept._id, { expectedRevision: kept.revision }).expect(204);
 });
 test('concurrent creates and retries allocate distinct durable IDs', async () => {
   const a = await project(owner);

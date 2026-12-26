@@ -64,6 +64,22 @@ router.put('/:id', (req, res) =>
     p.set(patch);
   })
 );
+router.delete('/:id', async (req, res) => {
+  await write(req, async (session) => {
+    const project = await projectFor(req.user, req.params.id, true, session);
+    const { expectedRevision } = z
+      .strictObject({ expectedRevision: z.int().nonnegative() })
+      .parse(req.body);
+    if (expectedRevision !== project.revision)
+      fail(409, 'Project changed. Review the latest version before deleting.');
+
+    // All project writes touch this document, so a concurrent change invalidates the confirmation.
+    await project.deleteOne({ session });
+    await Issue.deleteMany({ project: project._id }, { session });
+    return { project, resource: project.id, deletedProject: true };
+  });
+  res.sendStatus(204);
+});
 router.post('/:id/members', (req, res) =>
   change(req, res, async (p, session) => {
     const { userId } = z.strictObject({ userId: id }).parse(req.body);
