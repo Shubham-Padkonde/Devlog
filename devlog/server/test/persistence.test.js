@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, randomBytes } = require('node:crypto');
+const { restore } = require('../restore-snapshot');
 const { once } = require('node:events');
 const { setTimeout: wait } = require('node:timers/promises');
 const { MongoMemoryReplSet } = require('mongodb-memory-server-core');
@@ -35,7 +36,11 @@ test('Render keeps accounts, sessions, projects and issues when the web instance
     replSet: { count: 1 },
     binary: { version: '8.0.12' },
   });
-  const config = { ...env, MONGO_URI: database.getUri('restart_test') };
+  const config = {
+    ...env,
+    MONGO_URI: database.getUri('restart_test'),
+    DEVLOG_BACKUP_KEY: randomBytes(32).toString('hex'),
+  };
   let server;
   async function start() {
     server = spawn(process.execPath, [config.MONGO_EXISTING_DB ? 'index.js' : 'preview.js'], {
@@ -98,6 +103,18 @@ test('Render keeps accounts, sessions, projects and issues when the web instance
     for (const name of ['original', 'misspelled']) {
       assert.deepEqual(await client.db(name).listCollections().toArray(), []);
     }
+    await stop();
+    const store = client.db('restart_test_backups').collection('snapshots');
+    const latest = await store.findOne({ _id: 'latest' });
+    const restored = client.db('devlog_restore_test');
+    await restore(restored, latest.archive, config.DEVLOG_BACKUP_KEY);
+    config.MONGO_EXISTING_DB = restored.databaseName;
+    delete config.DEVLOG_BACKUP_KEY;
+    await start();
+    delete headers.Cookie;
+    assert.equal((await request('auth/login', credentials)).user._id, user._id);
+    assert.equal((await request('dashboard')).projects[0]._id, project._id);
+    assert.equal((await request('issues/' + issue._id)).title, issue.title);
   } finally {
     await client.close();
   }

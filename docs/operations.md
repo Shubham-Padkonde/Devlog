@@ -53,6 +53,7 @@ Never redirect both hosts at once. The older `DEVLOG_LEGACY_REDIRECT=1` setting 
 | METRICS_TOKEN | Random bearer token of at least 32 characters for /metrics. The route is unavailable without this setting. Restrict it to the monitoring network. |
 | OTEL_EXPORTER_OTLP_ENDPOINT | Base URL of an authorized OTLP collector. Tracing is opt-in. Use a collector with redaction and access controls. Query-bearing requests are excluded from HTTP auto-instrumentation to avoid sending search text. |
 | BACKUP_MONGO_URI, BACKUP_DIR | Worker only. Database-scoped read-only backup credentials and an absolute path to encrypted persistent storage. |
+| DEVLOG_BACKUP_KEY | Optional Render snapshots. Generate a separate random 32-byte key in hex. Keep it in runtime secrets and an independent private recovery vault. Losing it makes snapshots unreadable. |
 | LOG_LEVEL | Pino level, default info. Request log fields include method, route pattern, status and elapsed seconds. |
 
 ## Migration and rollback
@@ -74,6 +75,24 @@ The example starts two web replicas and targets 70% CPU, up to eight. Set limits
 Scrape /metrics on every web pod using the bearer token. Load `ops/prometheus.rules.yml` in Prometheus and route alerts to the on-call team. The example aggregates histogram buckets across replicas over five minutes and warns if p95 exceeds 500 ms for ten minutes. Tune this starting threshold with real usage.
 
 ## Backups and recovery
+
+### Small Render workspace
+
+For the single Render process, set `DEVLOG_BACKUP_KEY` in the primary service only. Generate it once with a secure random generator, for example `openssl rand -hex 32` in a private terminal. Never reuse JWT secrets. Keep an independent secure copy before changing the service. Changing the key without migrating the existing snapshots makes new attempts fail authentication.
+
+With this key enabled, the web process reads the five application collections in one snapshot transaction. It compresses the BSON, encrypts it using AES-256-GCM with a fresh nonce, then authenticates the stored copy by reading it back. There is no public download endpoint. The application login needs access to the active database and the corresponding database with the `_backups` suffix. Restrict Atlas network access to the service's verified outbound ranges and any separately authorized operators.
+
+For `devlog_workspace`, check `devlog_workspace_backups.snapshots` and the Render log entry `DevLog snapshot verified`. The first successful capture each UTC day is retained for the last 14 captured days. A separate `latest` checkpoint refreshes at startup and within the next one-minute polling cycle after successful writes. A sleeping Render instance catches up when it wakes. Failures are logged and retried. Watch for `DevLog snapshot failed` and stale timestamps. A cluster outage affects both databases. Keep encrypted copies outside the cluster for disaster recovery.
+
+The small-workspace format is capped at 8 MiB of serialized BSON to bound memory and fit one MongoDB document after encoding. Switch to managed backups or the worker below before reaching this limit. A size failure preserves the previous snapshots. These archives include accounts and credentials, membership, issues and comments, sequences and idempotency receipts. They exclude service configuration and secrets.
+
+### Recover a snapshot
+
+1. From a verified backup document, save the exact base64 text of its `archive` field in a private `.dlbk` file. Do not decode it, commit it, or put the recovery key alongside it.
+2. Use an isolated replica set. Set `RESTORE_URI` to a new, empty database named `devlog_restore_<suffix>`, and load the original `DEVLOG_BACKUP_KEY` from the recovery vault. Run `node devlog/server/restore-snapshot.js /private/path/backup.dlbk` with dependencies installed. The restore authenticates the archive and refuses an existing destination. Choose a fresh name if a previous restore was interrupted.
+3. Compare collection counts with the selected snapshot. Start an isolated copy of the matching application release against the restored database with a separate signing key. Startup creates indexes. Check IDs, sign-in, permissions and issue history before a controlled recovery. Reconcile later writes before any cutover. The restore tool never switches production.
+
+### Worker for a dedicated backup host
 
 Run `npm --prefix server run worker` with MongoDB Database Tools installed, or use the worker image. The BullMQ scheduler queues a database-scoped gzip archive daily at 02:00 UTC and retries failed jobs. It writes a private temporary config and renames the completed archive atomically. Jobs contain no database credentials. Use encrypted, off-host storage and configure retention, off-site replication, backup age alerts and access audits. The worker does not delete old archives. A logical dump under concurrent writes does not guarantee a point-in-time snapshot. Use managed point-in-time recovery for production consistency requirements.
 

@@ -7,3 +7,4 @@ client/dist/
 *.log
 server/test-results/
 client/dist-demo/
+*.dlbk
