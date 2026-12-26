@@ -1,0 +1,270 @@
+.auth {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 32px 20px;
+  background: linear-gradient(#2b3880, #c4b1e4 56%, #5d529b);
+}
+
+.twilight {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: -1;
+  pointer-events: none;
+}
+.sky,
+.ridge,
+.starlight {
+  position: absolute;
+  inset: -12px;
+}
+.sky {
+  bottom: 30%;
+  background: #dbd4f3 url('/twilight.webp') center top / 100% 100% no-repeat;
+}
+.starlight {
+  transform: translateX(calc(var(--drift, 0px) * -0.35));
+  transition: transform 1.6s ease-out;
+}
+.moon {
+  position: absolute;
+  top: 17%;
+  left: 18%;
+  width: clamp(64px, 6vw, 104px);
+  overflow: visible;
+  filter: drop-shadow(0 0 9px #ffe6bd99) drop-shadow(0 0 36px #ffcdb2ad);
+  animation: moonlight 9s ease-in-out infinite alternate;
+}
+.starlight i {
+  position: absolute;
+  aspect-ratio: 1;
+  background: #fff7e9;
+  clip-path: polygon(50% 0%, 59% 39%, 100% 50%, 59% 61%, 50% 100%, 41% 61%, 0 50%, 41% 39%);
+  animation: sparkle 5s ease-in-out infinite;
+}
+.meteor {
+  position: absolute;
+  left: 83%;
+  top: 3%;
+  width: clamp(86px, 11vw, 190px);
+  height: 2px;
+  transform-origin: left;
+  rotate: -26deg;
+  border-radius: 100%;
+  background: linear-gradient(90deg, #fff5de, #ffe0f690 32%, transparent);
+  filter: drop-shadow(0 0 4px #fff4e8);
+  opacity: 0;
+  animation: streak 10s 0.6s linear infinite;
+}
+.meteor::before {
+  content: '';
+  display: block;
+  width: 5px;
+  height: 5px;
+  margin-top: -1.5px;
+  background: #fff8e8;
+  box-shadow: 0 0 9px 2px #ffdfc6;
+  border-radius: 50%;
+}
+.meteor.second {
+  left: 35%;
+  top: 6%;
+  width: clamp(60px, 8vw, 135px);
+  animation-delay: 5.6s;
+}
+.ridge {
+  top: 54%;
+  /* Align the low sun in the panorama with the card on wide screens. */
+  background: url('/range.webp') right bottom / 184% 100% no-repeat;
+  mask-image: linear-gradient(transparent, black 23%);
+  transform: translateX(var(--drift, 0px));
+  transition: transform 1.2s ease-out;
+}
+[data-theme='dark'] .twilight {
+  background: #514875;
+}
+[data-theme='dark'] .twilight::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(#180e3b1a, transparent 25%, #150d390f 64%, #100c3436);
+}
+.sky-toggle {
+  position: absolute;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  right: max(20px, env(safe-area-inset-right));
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  background: #201c45a6;
+  color: white;
+  border: 1px solid #ffffff40;
+  border-radius: 50%;
+  backdrop-filter: blur(10px);
+}
+.sky-toggle:hover {
+  background: #282050;
+}
+.twilight[data-paused='true'] * {
+  animation-play-state: paused;
+}
+@keyframes moonlight {
+  from { transform: translateY(3px) rotate(-5deg); }
+  to { transform: translateY(-5px) rotate(-10deg); }
+}
+@keyframes sparkle {
+  0%, 100% { opacity: 0.28; transform: scale(0.62); }
+  48% { opacity: 1; transform: scale(1.1); }
+  64% { opacity: 0.65; transform: scale(0.87); }
+}
+@keyframes streak {
+  0% { opacity: 0; transform: translateX(0) scaleX(0); }
+  3% { opacity: 1; transform: translateX(-50%) scaleX(0.65); }
+  10% { opacity: 0.85; transform: translateX(-170%) scaleX(1); }
+  16%, 100% { opacity: 0; transform: translateX(-270%) scaleX(0.3); }
+}
+
+.auth form {
+  width: min(100%, 408px);
+  min-width: 0;
+  padding: 34px;
+  border-radius: 22px;
+  background: #ffffffed;
+  border: 1px solid #ffffffd9;
+  box-shadow: 0 22px 78px #211b5233, 0 4px 12px #251c4f0f;
+  backdrop-filter: blur(24px);
+  animation: arrive 540ms cubic-bezier(0.17, 0.79, 0.26, 1) both;
+}
+[data-theme='dark'] .auth form {
+  background: linear-gradient(150deg, #26253dee, #171724f5);
+  border-color: #ffffff2b;
+  box-shadow: inset 0 1px #ffffff0d, 0 24px 70px #15102d55;
+}
+.auth h1 {
+  font-size: 27px;
+  margin-top: 12px;
+}
+.auth h1 + p {
+  margin-top: -10px;
+  font-size: 13px;
+}
+.auth p:last-child {
+  text-align: center;
+  font-size: 13px;
+}
+.auth a {
+  color: var(--active);
+  font-weight: 600;
+}
+.auth a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.auth input:not(.search input) {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #ffffffb8;
+  transition: border-color 200ms, box-shadow 200ms;
+}
+.password-field {
+  display: grid;
+  gap: 6px;
+}
+.auth .password input:not(.search input) {
+  padding-right: 46px;
+}
+.auth .password .icon-btn {
+  top: 50%;
+  translate: 0 -50%;
+}
+[data-theme='dark'] .auth input:not(.search input) {
+  background: #1414238c;
+  border-color: #ffffff32;
+}
+.auth input::placeholder {
+  color: var(--muted);
+}
+.auth input:not(.search input):focus {
+  border-color: #947ff5;
+  box-shadow: 0 0 0 3px #8069ff26;
+}
+.auth .btn {
+  height: 44px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.auth .primary {
+  background: linear-gradient(110deg, #7651ec, #5942dc);
+  box-shadow: inset 0 1px 0 #ffffff44, 0 4px 12px #4938bd26;
+}
+.auth .primary svg {
+  transition: transform 280ms cubic-bezier(0.17, 0.79, 0.26, 1);
+}
+.auth .primary:is(:hover, :focus-visible) {
+  box-shadow: inset 0 1px 0 #ffffff44, 0 6px 24px #5734ec57;
+}
+.auth .primary:is(:hover, :focus-visible) svg {
+  transform: translateX(4px);
+}
+@keyframes arrive {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .twilight {
+    transition: filter 480ms ease;
+    clip-path: inset(0);
+  }
+  .auth:has(form:hover, form:focus-within) .twilight {
+    filter: blur(3px) saturate(1.08);
+  }
+}
+@media (max-aspect-ratio: 4/3) {
+  .sky {
+    background-size: cover;
+    background-position: 42% top;
+  }
+  .ridge {
+    background-size: auto 100%;
+  }
+}
+@media (min-width: 661px) and (max-width: 960px) {
+  .moon {
+    left: 10%;
+  }
+}
+@media (max-width: 660px) {
+  .auth {
+    padding: 88px 16px 68px;
+  }
+  .auth form {
+    padding: 24px;
+  }
+  .auth h1 {
+    font-size: 24px;
+    margin-top: 8px;
+  }
+  .moon {
+    top: clamp(26px, 50svh - 310px, 9svh);
+    left: 14%;
+    width: 55px;
+  }
+  .sky-toggle {
+    bottom: max(14px, env(safe-area-inset-bottom));
+    right: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sky-toggle {
+    display: none;
+  }
+  .starlight,
+  .ridge {
+    transform: none;
+  }
+}

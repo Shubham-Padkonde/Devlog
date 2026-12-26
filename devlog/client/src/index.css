@@ -1445,50 +1445,6 @@ select {
     opacity: 0.35;
   }
 }
-.auth {
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  position: relative;
-  background: var(--canvas);
-}
-.auth:before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(var(--canvas), transparent 60%),
-    url('/range.webp') right bottom / auto 45% no-repeat;
-  opacity: 0.8;
-}
-.auth form {
-  width: min(100%, 404px);
-  padding: 34px;
-  border-radius: 18px;
-  z-index: 1;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--lift);
-}
-.auth h1 {
-  font-size: 26px;
-  margin-top: 14px;
-}
-.auth h1 + p {
-  margin-top: -12px;
-}
-.auth p:last-child {
-  text-align: center;
-  font-size: 13px;
-}
-.auth a {
-  color: var(--active);
-  font-weight: 600;
-}
-.auth .btn {
-  height: 42px;
-}
 .password {
   position: relative;
 }
@@ -1810,9 +1766,6 @@ select {
   select {
     font-size: 16px;
     padding: 8px;
-  }
-  .auth form {
-    padding: 24px;
   }
   .sk-board {
     grid-template-columns: 1fr;
