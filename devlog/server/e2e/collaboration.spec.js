@@ -384,28 +384,45 @@ test('two owner tabs resolve a project conflict and a 65-card board locks partia
   await expect(handles).toHaveCount(0);
 });
 
-test('sign-in scenery blurs independently and respects pause and reduced motion', async ({ page }) => {
+test('only the cursor lens blurs and sign-in scenery stays mounted across auth routes', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto(url + '/projects');
   const scene = page.locator('.twilight');
   const stars = scene.locator('.meteor').first();
   await expect(stars).toHaveCSS('animation-play-state', 'running');
+  const lens = page.locator('.sky-lens');
+  const original = await scene.elementHandle();
+  await page.mouse.move(136, 165);
+  await expect(lens).toHaveCSS('opacity', '1');
+  await expect(lens).toHaveCSS('backdrop-filter', 'blur(5px)');
+  await expect(lens).toHaveCSS('pointer-events', 'none');
+  await expect(lens).toHaveCSS('width', '120px');
+  await expect.poll(() => lens.boundingBox()).toMatchObject({ x: 76, y: 105 });
+  await page.mouse.move(242, 201, { steps: 6 });
+  await expect.poll(() => lens.boundingBox()).toMatchObject({ x: 182, y: 141 });
   await field(page, 'Email').hover();
-  await expect(scene).toHaveCSS('filter', /blur\(3px\)/);
+  await expect(lens).toHaveCSS('opacity', '0');
+  await expect(scene).toHaveCSS('filter', 'none');
   await expect(page.getByRole('form')).toHaveCSS('filter', 'none');
   await field(page, 'Password').fill('example');
   await button(page, 'Show password').click();
   await expect(field(page, 'Password')).toHaveAttribute('type', 'text');
+  await expect(scene).toHaveCSS('filter', 'none');
   await button(page, 'Pause background animation').click();
   await expect(stars).toHaveCSS('animation-play-state', 'paused');
   await page.getByRole('link', { name: 'Create account' }).click();
   await expect(field(page, 'Full name')).toBeVisible();
+  expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+  await expect(field(page, 'Password')).toHaveValue('');
+  await page.mouse.move(100, 140);
+  await expect(lens).toHaveCSS('opacity', '0');
   await expect(stars).toHaveCSS('animation-play-state', 'paused');
   await button(page, 'Play background animation').click();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 320, height: 568 });
   await expect(stars).toHaveCSS('animation-name', 'none');
   await expect(page.locator('.sky-toggle')).toBeHidden();
+  await expect(lens).toBeHidden();
   await expect(field(page, 'Email')).toBeEditable();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

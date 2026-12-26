@@ -9,22 +9,48 @@ const stars = [
 
 export default function Twilight() {
   const [paused, setPaused] = useState(() => localStorage.getItem('pauseSky') === '1');
-  const scene = useRef(null);
+  const lens = useRef(null);
   useEffect(() => {
     if (paused) return;
     const media = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
-    const sky = scene.current;
-    function track(event) {
-      if (!media.matches) return;
-      sky.style.setProperty('--drift', (event.clientX / innerWidth - 0.5) * 24 + 'px');
+    const spot = lens.current;
+    const page = spot.closest('.auth');
+    let frame;
+    let x, y;
+
+    function hide() {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+      spot.removeAttribute('data-visible');
     }
-    window.addEventListener('pointermove', track);
-    return () => window.removeEventListener('pointermove', track);
+    function paint() {
+      frame = undefined;
+      spot.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+      spot.dataset.visible = '';
+    }
+    function track(event) {
+      // Keep native interactions over the form and never move the landscape.
+      if (!media.matches || event.pointerType !== 'mouse' || event.target !== page) return hide();
+      x = event.clientX;
+      y = event.clientY;
+      if (frame === undefined) frame = requestAnimationFrame(paint);
+    }
+    page.addEventListener('pointermove', track);
+    page.addEventListener('pointerleave', hide);
+    window.addEventListener('blur', hide);
+    media.addEventListener('change', hide);
+    return () => {
+      hide();
+      page.removeEventListener('pointermove', track);
+      page.removeEventListener('pointerleave', hide);
+      window.removeEventListener('blur', hide);
+      media.removeEventListener('change', hide);
+    };
   }, [paused]);
 
   return (
     <>
-      <div ref={scene} className="twilight" aria-hidden="true" data-paused={paused}>
+      <div className="twilight" aria-hidden="true" data-paused={paused}>
         <div className="sky" />
         <div className="starlight">
           <svg className="moon" viewBox="0 0 100 100">
@@ -37,6 +63,7 @@ export default function Twilight() {
           <span className="meteor second" />
         </div>
         <div className="ridge" />
+        <div className="sky-lens" ref={lens} />
       </div>
       <button
         type="button"
