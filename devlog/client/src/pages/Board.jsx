@@ -1,217 +1,418 @@
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { DragDropContext } from '@hello-pangea/dnd';
-import { useIssues } from '../hooks/useIssues';
-import { useSocket } from '../context/SocketContext';
-import Sidebar from '../components/Sidebar';
-import KanbanColumn from '../components/KanbanColumn';
-import IssueDrawer from '../components/IssueDrawer';
-import NewIssueModal from '../components/NewIssueModal';
-import Avatar from '../components/Avatar';
-import api from '../utils/api';
-import toast from 'react-hot-toast';
+import { useState } from 'react';
+import { useSearchParams, useNavigate, Link } from 'react-router-dom';
+import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd';
+import {
+  Star,
+  Plus,
+  Columns3,
+  List,
+  SlidersHorizontal,
+  ArrowUpDown,
+  UserPlus,
+  CalendarDays,
+  MessageSquare,
+  Check,
+  X,
+} from 'lucide-react';
+import { toast } from 'react-hot-toast';
+import { useIssues, useWorkspace, useDelayed } from '../hooks/data';
+import { message, requestKey, refresh } from '../utils/api';
+import { dateText, priorities, statuses } from '../utils/config';
+import {
+  Avatar,
+  Faces,
+  Priority,
+  Tag,
+  Status,
+  SearchField,
+  Skeleton,
+  Empty,
+  Failure,
+  Popover,
+} from '../components/Kit';
+import { IssueDrawer } from '../components/IssueForms';
 
-const COLUMNS = ['backlog', 'in-progress', 'review', 'done'];
-
-export default function Board() {
-  const { id: projectId } = useParams();
-  const navigate = useNavigate();
-  const socket = useSocket();
-  const { issues, loading, createIssue, updateIssue, deleteIssue, addComment, reorderIssues } = useIssues(projectId);
-
-  const [project, setProject]     = useState(null);
-  const [selected, setSelected]   = useState(null);
-  const [newStatus, setNewStatus] = useState(null);
-  const [connected, setConnected] = useState(false);
-  const [search, setSearch]       = useState('');
-  const [filterPrio, setFilterPrio] = useState('');
-
-  useEffect(() => {
-    api.get(`/projects/${projectId}`)
-      .then(({ data }) => setProject(data))
-      .catch(() => { toast.error('Project not found'); navigate('/dashboard'); });
-  }, [projectId]);
-
-  useEffect(() => {
-    if (!socket) return;
-    setConnected(socket.connected);
-    socket.on('connect',    () => setConnected(true));
-    socket.on('disconnect', () => setConnected(false));
-    return () => { socket.off('connect'); socket.off('disconnect'); };
-  }, [socket]);
-
-  // Sync selected issue with live updates
-  useEffect(() => {
-    if (selected) {
-      const up = issues.find(i => i._id === selected._id);
-      if (up) setSelected(up);
-    }
-  }, [issues]);
-
-  const getColIssues = status => {
-    let list = issues.filter(i => i.status === status);
-    if (filterPrio) list = list.filter(i => i.priority === filterPrio);
-    if (search)     list = list.filter(i =>
-      i.title.toLowerCase().includes(search.toLowerCase()) ||
-      i.issueId.toLowerCase().includes(search.toLowerCase())
-    );
-    return list.sort((a, b) => a.order - b.order);
-  };
-
-  const onDragEnd = async ({ draggableId, destination, source }) => {
-    if (!destination) return;
-    if (destination.droppableId === source.droppableId && destination.index === source.index) return;
-
-    const newSt = destination.droppableId;
-    const newOrd = destination.index;
-
-    const updated = issues.map(i =>
-      i._id === draggableId ? { ...i, status: newSt, order: newOrd } : i
-    );
-    const reindexed = updated.map(i => {
-      if (i._id === draggableId) return i;
-      if (i.status === newSt && i.order >= newOrd) return { ...i, order: i.order + 1 };
-      return i;
-    });
-    await reorderIssues(reindexed, draggableId, newSt, newOrd);
-  };
-
-  const handleUpdate = async (id, payload, comment) => {
-    if (comment) await addComment(id, comment);
-    else await updateIssue(id, payload);
-  };
-
-  const totalIssues = issues.length;
-  const doneCount   = issues.filter(i => i.status === 'done').length;
-  const pct         = totalIssues > 0 ? Math.round((doneCount / totalIssues) * 100) : 0;
-
+function Card({ issue, select }) {
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', background: '#0D0D0F', fontFamily: 'Inter, sans-serif' }}>
-      <Sidebar onNewIssue={() => setNewStatus('backlog')} />
-
-      <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-        {/* Header */}
-        <header style={{
-          height: 64, padding: '0 24px', background: '#0D0D0F',
-          borderBottom: '1px solid #1E1E22', display: 'flex',
-          alignItems: 'center', justifyContent: 'space-between',
-          position: 'sticky', top: 0, zIndex: 40,
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#918fa1', fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              <span className="material-symbols-outlined ms-sm">account_tree</span>
-              <span>Projects</span>
-              <span style={{ color: '#464555' }}>/</span>
-            </div>
-            <h2 style={{ fontSize: 20, fontWeight: 700, color: '#e4e1ee', margin: 0, letterSpacing: '-0.02em' }}>
-              {project?.name ?? '…'}
-            </h2>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            {/* Search */}
-            <div style={{ position: 'relative' }}>
-              <span className="material-symbols-outlined ms-xs" style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', color: '#918fa1' }}>search</span>
-              <input
-                value={search} onChange={e => setSearch(e.target.value)}
-                placeholder="Filter issues..."
-                style={{
-                  background: '#09090B', border: '1px solid #1E1E22', borderRadius: 8,
-                  padding: '6px 12px 6px 30px', color: '#e4e1ee', fontSize: 13,
-                  fontFamily: 'Inter, sans-serif', outline: 'none', width: 220,
-                  transition: 'border-color 0.15s',
-                }}
-                onFocus={e => e.target.style.borderColor = '#6C63FF'}
-                onBlur={e => e.target.style.borderColor = '#1E1E22'}
-              />
-            </div>
-
-            {/* Priority filter */}
-            <select
-              value={filterPrio} onChange={e => setFilterPrio(e.target.value)}
-              style={{
-                background: '#09090B', border: '1px solid #1E1E22', borderRadius: 8,
-                padding: '6px 10px', color: filterPrio ? '#e4e1ee' : '#918fa1',
-                fontSize: 13, fontFamily: 'Inter, sans-serif', outline: 'none', cursor: 'pointer',
-              }}
-            >
-              <option value="">All priorities</option>
-              {['low','medium','high','critical'].map(p => (
-                <option key={p} value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>
-              ))}
-            </select>
-
-            {/* Live status */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: connected ? '#4ade80' : '#6b7280' }}>
-              <div style={{ width: 6, height: 6, borderRadius: '50%', background: connected ? '#4ade80' : '#6b7280', flexShrink: 0 }} />
-              {connected ? 'Live' : 'Offline'}
-            </div>
-
-            {/* Member avatars */}
-            <div style={{ display: 'flex' }}>
-              {project?.members?.slice(0, 4).map(m => (
-                <div key={m._id} style={{ marginRight: -5 }}>
-                  <Avatar user={m} size="xs" borderColor="#0D0D0F" />
-                </div>
-              ))}
-            </div>
-
-            <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#c7c4d8', padding: 8, borderRadius: 8 }}>
-              <span className="material-symbols-outlined">notifications</span>
-            </button>
-          </div>
-        </header>
-
-        {/* Progress bar strip */}
-        {totalIssues > 0 && (
-          <div style={{ height: 3, background: '#1E1E22' }}>
-            <div style={{ height: '100%', background: '#6C63FF', width: `${pct}%`, transition: 'width 0.5s ease' }} />
+    <div className="card" onClick={select}>
+      <div className="card-top">
+        <span className="ticket">{issue.issueId}</span>
+        <Priority value={issue.priority} />
+      </div>
+      <h3>{issue.title}</h3>
+      <Tag value={issue.label} />
+      <div className="meta">
+        {issue.due && (
+          <span title={'Due ' + issue.due}>
+            <CalendarDays />
+            {dateText(issue.due)}
+          </span>
+        )}
+        {issue.commentCount > 0 && (
+          <span title={issue.commentCount + ' comments'}>
+            <MessageSquare />
+            {issue.commentCount}
+          </span>
+        )}
+        <Avatar user={issue.assignee} size={25} />
+      </div>
+    </div>
+  );
+}
+function Column({ value, items, disabled, select }) {
+  const { create } = useWorkspace();
+  return (
+    <section className="column" aria-label={statuses[value]}>
+      <header>
+        <Status value={value} />
+        <span className="count">{items.length}</span>
+        <button
+          className="icon-btn"
+          aria-label={'Add issue to ' + statuses[value]}
+          onClick={() => create(value)}
+        >
+          <Plus />
+        </button>
+      </header>
+      <Droppable droppableId={value}>
+        {(drop, state) => (
+          <div
+            className={'stack ' + (state.isDraggingOver ? 'over' : '')}
+            ref={drop.innerRef}
+            {...drop.droppableProps}
+          >
+            {items.map((issue, index) => (
+              <Draggable draggableId={issue._id} index={index} key={issue._id} isDragDisabled={disabled}>
+                {(drag, snapshot) => (
+                  <div
+                    ref={drag.innerRef}
+                    {...drag.draggableProps}
+                    {...drag.dragHandleProps}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={issue.issueId + ' ' + issue.title}
+                    className={'draggable ' + (snapshot.isDragging ? 'dragging' : '')}
+                    onKeyDown={(e) => {
+                      if (!e.defaultPrevented && e.key === 'Enter') {
+                        e.preventDefault();
+                        select(issue);
+                      }
+                    }}
+                  >
+                    <Card issue={issue} select={() => select(issue)} />
+                  </div>
+                )}
+              </Draggable>
+            ))}
+            {drop.placeholder}
+            {!items.length && !state.isDraggingOver && (
+              <button className="empty-column" onClick={() => create(value)}>
+                <Plus size={16} />
+                Add issue
+              </button>
+            )}
           </div>
         )}
+      </Droppable>
+    </section>
+  );
+}
 
-        {/* Kanban */}
-        <div style={{ flex: 1, overflowX: 'auto', overflowY: 'auto' }}>
-          {loading ? (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '50vh' }}>
-              <div style={{ width: 28, height: 28, border: '2px solid #6C63FF', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.7s linear infinite' }} />
-              <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-            </div>
-          ) : (
-            <DragDropContext onDragEnd={onDragEnd}>
-              <div style={{ display: 'flex', gap: 24, padding: 24, minWidth: 'max-content' }}>
-                {COLUMNS.map(status => (
-                  <KanbanColumn
-                    key={status}
-                    status={status}
-                    issues={getColIssues(status)}
-                    onIssueClick={setSelected}
-                    onAddIssue={s => setNewStatus(s)}
-                  />
-                ))}
-              </div>
-            </DragDropContext>
-          )}
-        </div>
-      </main>
-
-      {selected && (
-        <IssueDrawer
-          issue={selected}
-          members={project?.members}
-          onClose={() => setSelected(null)}
-          onUpdate={handleUpdate}
-          onDelete={deleteIssue}
-        />
-      )}
-
-      {newStatus && (
-        <NewIssueModal
-          defaultStatus={newStatus}
-          members={project?.members}
-          onClose={() => setNewStatus(null)}
-          onCreate={createIssue}
-        />
-      )}
+function Rows({ issues, select, mine }) {
+  const { projects } = useWorkspace();
+  const names = new Map(projects.map((p) => [p._id, p.name]));
+  return (
+    <div className="rows">
+      {issues.map((issue) => (
+        <button className="row" key={issue._id} onClick={() => select(issue)}>
+          <Status value={issue.status} iconOnly />
+          <span className="ticket">{issue.issueId}</span>
+          <span className="row-title">
+            {issue.title}
+            {mine && <small>{names.get(issue.project)}</small>}
+          </span>
+          <Tag value={issue.label} />
+          <Priority value={issue.priority} />
+          <time>{dateText(issue.due)}</time>
+          <Avatar user={issue.assignee} size={25} />
+        </button>
+      ))}
     </div>
+  );
+}
+
+const sorts = { manual: 'Manual order', priority: 'Priority', due: 'Due date', new: 'Newest first' };
+function compare(sort) {
+  const ranking = Object.keys(priorities);
+  if (sort === 'priority') return (a, b) => ranking.indexOf(a.priority) - ranking.indexOf(b.priority);
+  if (sort === 'due') return (a, b) => (a.due || 'z').localeCompare(b.due || 'z');
+  if (sort === 'new') return (a, b) => b._id.localeCompare(a._id);
+  return (a, b) =>
+    Object.keys(statuses).indexOf(a.status) - Object.keys(statuses).indexOf(b.status) ||
+    a.order - b.order ||
+    a._id.localeCompare(b._id);
+}
+function Filters({ filters, set, mine }) {
+  const { project } = useWorkspace();
+  const count = Object.keys(filters).length;
+  function change(name, value) {
+    const updated = { ...filters, [name]: value };
+    if (!value) delete updated[name];
+    set(updated);
+  }
+  return (
+    <Popover
+      label="Filter issues"
+      active={count > 0}
+      trigger={
+        <>
+          <SlidersHorizontal size={15} />
+          <span>Filter</span>
+          {count || ''}
+        </>
+      }
+    >
+      {(close) => (
+        <>
+          <strong>Filters</strong>
+          <label>
+            Priority
+            <select value={filters.priority || ''} onChange={(e) => change('priority', e.target.value)}>
+              <option value="">All priorities</option>
+              {Object.entries(priorities).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          {mine ? (
+            <label>
+              Status
+              <select value={filters.status || ''} onChange={(e) => change('status', e.target.value)}>
+                <option value="">All statuses</option>
+                {Object.entries(statuses).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label>
+              Assignee
+              <select value={filters.assignee || ''} onChange={(e) => change('assignee', e.target.value)}>
+                <option value="">Everyone</option>
+                {project.members.map((m) => (
+                  <option key={m._id} value={m._id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="actions">
+            <button className="btn" onClick={() => set({})}>
+              Reset
+            </button>
+            <button className="btn primary" onClick={close}>
+              Done
+            </button>
+          </div>
+        </>
+      )}
+    </Popover>
+  );
+}
+
+export default function Board({ mine = false }) {
+  const { project, star, stars, open, user, projects } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const go = useNavigate();
+  const [view, show] = useState(mine ? 'list' : 'board');
+  const [search, type] = useState('');
+  const q = useDelayed(search.trim());
+  const [filters, set] = useState({});
+  const [sort, order] = useState(mine ? 'new' : 'manual');
+  const [pending, optimistic] = useState(null);
+  const [send] = useState(requestKey);
+  const query = useIssues(project?._id, { ...filters, q: q || undefined });
+  const filtered = !!(Object.keys(filters).length || q);
+  const locked = filtered || sort !== 'manual' || query.hasNextPage;
+  const items = pending || query.data?.pages.flatMap((p) => p.items).sort(compare(sort)) || [];
+  const groups = Object.keys(statuses).map((value) => ({
+    value,
+    items: items.filter((i) => i.status === value),
+  }));
+  function select(issue) {
+    if (mine) go('/projects/' + issue.project + '/board?issue=' + issue._id);
+    else setParams({ issue: issue._id });
+  }
+  function reset() {
+    set({});
+    type('');
+    order(mine ? 'new' : 'manual');
+  }
+  async function move({ source, destination, draggableId }) {
+    if (!destination || pending || locked) return;
+    const { droppableId: status, index: toIndex } = destination;
+    if (status === source.droppableId && toIndex === source.index) return;
+    const from = groups.find((g) => g.value === source.droppableId).items;
+    const to = groups.find((g) => g.value === status).items;
+    const [moved] = from.splice(source.index, 1);
+    to.splice(toIndex, 0, { ...moved, status });
+    optimistic(groups.flatMap((g) => g.items));
+    try {
+      await send('post', '/issues/' + draggableId + '/move', {
+        status,
+        toIndex,
+        expectedRevision: query.data.pages[0].revision,
+      });
+    } catch (e) {
+      toast.error(message(e));
+    } finally {
+      await refresh();
+      optimistic(null);
+    }
+  }
+  const starred = stars.includes(project?._id);
+  return (
+    <>
+      {!mine ? (
+        <div className="cover">
+          <div className="project-title">
+            <h1>{project.name}</h1>
+            <button
+              className={'icon-btn ' + (starred ? 'starred' : '')}
+              aria-pressed={starred}
+              title="Pin project"
+              aria-label="Pin project"
+              onClick={() => star(project._id)}
+            >
+              <Star fill={starred ? 'currentColor' : 'none'} />
+            </button>
+          </div>
+          <div className="members">
+            <Link to="/team" aria-label="View project members">
+              <Faces members={project.members} size={32} />
+            </Link>
+            {user._id === project.createdBy && (
+              <button className="btn invite" onClick={() => open({ type: 'invite', p: project })}>
+                <UserPlus size={15} />
+                Invite
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <h1>My issues</h1>
+      )}
+      <div className="toolbar">
+        {!mine && (
+          <div className="view-toggle">
+            <button aria-pressed={view === 'board'} onClick={() => show('board')}>
+              <Columns3 size={16} />
+              Board
+            </button>
+            <button aria-pressed={view === 'list'} onClick={() => show('list')}>
+              <List size={17} />
+              List
+            </button>
+          </div>
+        )}
+        <div className="controls">
+          <SearchField value={search} set={type} />
+          <Filters filters={filters} set={set} mine={mine} />
+          <Popover
+            label="Sort issues"
+            active={sort !== (mine ? 'new' : 'manual')}
+            trigger={
+              <>
+                <ArrowUpDown size={15} />
+                <span>Sort</span>
+              </>
+            }
+          >
+            {(close) =>
+              Object.entries(sorts)
+                .filter(([k]) => !mine || k !== 'manual')
+                .map(([k, v]) => (
+                  <button
+                    className="option"
+                    key={k}
+                    onClick={() => {
+                      order(k);
+                      close();
+                    }}
+                  >
+                    {v}
+                    {sort === k && <Check size={15} />}
+                  </button>
+                ))
+            }
+          </Popover>
+        </div>
+      </div>
+      {(filtered || sort !== (mine ? 'new' : 'manual')) && (
+        <div className="notice">
+          {view === 'board' ? 'Clear filters and sorting to drag issues.' : 'Showing matching issues.'}
+          <button onClick={reset}>
+            Clear
+            <X size={13} />
+          </button>
+        </div>
+      )}
+      {query.isPending ? (
+        <Skeleton board={view === 'board'} />
+      ) : query.isError ? (
+        <Failure retry={query.refetch} />
+      ) : !items.length && (filtered || view === 'list') ? (
+        <Empty
+          title={filtered ? 'No matching issues' : mine ? 'No issues assigned to you' : 'No issues yet'}
+          detail={
+            filtered
+              ? 'Try another title, issue ID, or label.'
+              : mine
+                ? 'Issues assigned to you will appear here.'
+                : 'Create an issue to start planning.'
+          }
+          label={filtered ? 'Clear filters' : 'New issue'}
+          action={
+            filtered
+              ? reset
+              : () =>
+                  open(
+                    projects.length ? { type: 'issue', p: project } : { type: 'project', thenIssue: true }
+                  )
+          }
+        />
+      ) : view === 'list' ? (
+        <Rows issues={items} select={select} mine={mine} />
+      ) : (
+        <DragDropContext onDragEnd={move}>
+          <div className="board">
+            {groups.map((g) => (
+              <Column key={g.value} {...g} disabled={!!(locked || pending)} select={select} />
+            ))}
+          </div>
+        </DragDropContext>
+      )}
+      {query.hasNextPage && (
+        <button
+          className="btn more"
+          disabled={query.isFetchingNextPage}
+          onClick={() => query.fetchNextPage()}
+        >
+          Load more issues{view === 'board' ? ' to enable drag' : ''}
+        </button>
+      )}
+      {params.get('issue') && project && (
+        <IssueDrawer
+          key={params.get('issue')}
+          id={params.get('issue')}
+          close={() => setParams({}, { replace: true })}
+        />
+      )}
+    </>
   );
 }

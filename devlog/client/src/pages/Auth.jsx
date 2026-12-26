@@ -1,0 +1,88 @@
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, Eye, EyeOff } from 'lucide-react';
+import { cache, api, message } from '../utils/api';
+import { Logo } from '../components/Kit';
+
+export default function Auth({ register, returnTo, demo }) {
+  const navigate = useNavigate();
+  const [visible, show] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function signIn(url, form) {
+    setBusy(true);
+    setError('');
+    try {
+      const { data } = await api.post(url, form);
+      sessionStorage.removeItem('signedOut');
+      cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
+      cache.setQueryData(['session'], data);
+      navigate(returnTo, { replace: true });
+    } catch (e) {
+      setError(message(e));
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="auth">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          signIn(
+            register ? '/auth/register' : '/auth/login',
+            Object.fromEntries(new FormData(e.currentTarget))
+          );
+        }}
+      >
+        <Logo />
+        <h1>{register ? 'Create your account' : 'Welcome back'}</h1>
+        <p>{register ? 'Set up your DevLog workspace.' : 'Sign in to your DevLog workspace.'}</p>
+        {register && (
+          <label>
+            Full name
+            <input name="name" autoComplete="name" required maxLength={90} />
+          </label>
+        )}
+        <label>
+          Email
+          <input name="email" type="email" autoComplete="email" required placeholder="you@company.com" />
+        </label>
+        <label>
+          Password
+          <div className="password">
+            <input
+              name="password"
+              type={visible ? 'text' : 'password'}
+              required
+              minLength={register ? 8 : 1}
+              autoComplete={register ? 'new-password' : 'current-password'}
+              placeholder={register ? 'At least 8 characters' : 'Enter your password'}
+            />
+            <button
+              className="icon-btn"
+              type="button"
+              aria-label={visible ? 'Hide password' : 'Show password'}
+              onClick={() => show(!visible)}
+            >
+              {visible ? <EyeOff /> : <Eye />}
+            </button>
+          </div>
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <button className="btn primary" disabled={busy}>
+          {busy ? 'Please wait…' : register ? 'Create account' : 'Sign in'}
+          <ArrowRight size={17} />
+        </button>
+        {demo && (
+          <button type="button" className="btn" disabled={busy} onClick={() => signIn('/demo')}>
+            Open demo workspace
+          </button>
+        )}
+        <p>
+          {register ? 'Already registered?' : 'New to DevLog?'}{' '}
+          <Link to={register ? '/login' : '/register'}>{register ? 'Sign in' : 'Create account'}</Link>
+        </p>
+      </form>
+    </main>
+  );
+}
