@@ -17,6 +17,14 @@ For a single origin build, set CLIENT_URL to the exact UI origin without a trail
 
 Keep the existing hostname and DNS configuration recorded for rollback. Stage the combined web service on Render or another WebSocket-capable host, with the repository subdirectory `devlog` as the build root. Build with `npm run install:all && npm run build` and explicitly install development dependencies for Vite during the build. Use runtime production settings only for the server. Remove old browser API host variables and any static-only rewrites. Point the custom domain at this service once the staged database and TLS checks pass. Retire the separate Vercel frontend and old API writers after cutover. A split deployment must proxy both API and WebSocket routes on the same origin, including cookies and upgrades. Existing tokens and cookies on other domains require a new login.
 
+### Existing Render service with a server-only build command
+
+If the service root is already `devlog/server`, the build command is `npm install` and the start command is `npm start`, set `DEVLOG_BUILD_CLIENT=1` on that web service. The install hook runs a locked client install including Vite and builds the production assets. It needs the adjacent `devlog/client` directory and does not pass server credentials to the frontend commands. Use the combined build root above if the platform isolates subdirectories. For client-only commits, verify that Render has actually built the new commit because a server-only root can filter out changes to the client.
+
+Set `NODE_VERSION=24`, `NODE_ENV=production` and the exact HTTPS service origin as `CLIENT_URL`. Keep signing and database credentials in Render's secret settings. After deployment, verify the deployed Git SHA and check that `/api/health` returns JSON with status ok, `/api/auth/me` requires a session and `/projects/example/board` returns the React shell. Test member notifications with two signed-in browsers on a disposable deployment.
+
+If MongoDB reports `querySrv ENOTFOUND`, check whether the configured Atlas cluster is active and whether the MongoDB hostname still matches the Atlas connection dialog. Resume an inactive free cluster before retrying. A DNS failure occurs before authentication. Never log a connection string or paste it into a ticket.
+
 ## Configuration
 
 | Variable | Use |
@@ -26,6 +34,8 @@ Keep the existing hostname and DNS configuration recorded for rollback. Stage th
 | JWT_SECRET | At least 32 characters with no surrounding whitespace. Shared private signing key across web processes. Rotating it signs everyone out. |
 | PORT | Integer from 1 through 65535, default 5000. |
 | TRUST_PROXY_HOPS | Integer from 0 through 32, default 0. Only set when the API can be reached through exactly this many trusted reverse proxies. Block direct external access to the upstream. |
+| DEVLOG_BUILD_CLIENT | Set to 1 only for a server-root web service that needs to build the client on npm install. Defaults to disabled. |
+| ALLOW_LEGACY_BACKFILL | Defaults to disabled. Startup stops if older projects or issues lack version fields. Enable with 1 for an approved migration after backup and rehearsal, then remove it. |
 | NODE_ENV | Use production behind TLS. Development and test modes permit HTTP on local systems. |
 | WEB_REPLICAS | Set the intended replica count explicitly. Defaults to 1. Values above 1 require Redis at startup. The deployment template sets 2 even when autoscaling increases it. The app cannot detect an undeclared second process. |
 | DEMO_HOST, DEMO_REDIS_URL | Disposable demo only. Override loopback binding only in an isolated network. Set CLIENT_URL to the exact origin for the demo and use an isolated Redis service if desired. |
@@ -39,7 +49,7 @@ Keep the existing hostname and DNS configuration recorded for rollback. Stage th
 ## Migration and rollback
 
 1. Stop old writers. Take a verified snapshot and restore it in an isolated environment. Review existing project owners, membership, overdue assignments, missing versions, duplicate ranks and malformed or duplicate issue IDs. Check that normalized emails are unique. Review any missing status, order or priority values before cutover. Repair any project with a missing creator or a creator outside its members before enabling the new policy.
-2. Start one new API against the staging copy. Rehearse the reviewed repairs on a fresh copy before repeating them in a controlled maintenance window. Initialization builds indexes, verifies the unique issue number index, sets missing project revisions and issue `__v` values to zero and initializes the sequence from the largest DL suffix. Existing issue numbers are retained. Existing equal ranks use the issue object ID as a stable tie-breaker until the lane is rewritten. Moving a card or deleting one renumbers affected lanes transactionally.
+2. Start one new API against the staging copy. Initialization builds indexes and verifies the unique issue number index. If the server reports a legacy version migration is required, rehearse on a fresh copy with `ALLOW_LEGACY_BACKFILL=1`. This sets missing project revisions and issue `__v` values to zero. Remove the flag and verify a normal restart. Repeat only with approval in a controlled maintenance window. Startup initializes the sequence from the largest DL suffix if absent. Existing issue numbers are retained. Existing equal ranks use the issue object ID as a stable tie-breaker until the lane is rewritten. Moving a card or deleting one renumbers affected lanes transactionally.
 3. Existing global admin fields have no authority in this version. Owners manage only their own projects. Old session-storage tokens are ignored. Users sign in again. New passwords and successful legacy logins use Argon2id. Keep the bcrypt compatibility reader until accounts are migrated.
 4. Test a creator, member and outsider on staging. Verify cross-process events, login, logout, direct links and a real restore before scheduling the production cutover. Do not run the demo or test runner against customer data.
 5. Roll back to a compatible build that reads both hash formats and preserves the sequence and session policy. The old bcrypt-only release cannot read upgraded passwords. A return to the original schema requires a planned migration or snapshot restore with intervening writes reconciled. An image rollback does not revert database changes.

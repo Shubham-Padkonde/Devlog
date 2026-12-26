@@ -86,6 +86,23 @@ after(async () => {
   await repl?.stop();
 });
 
+test('startup preserves legacy records until version migration is explicitly enabled', async () => {
+  const projectId = (await Project.collection.insertOne({ name: 'Legacy' })).insertedId;
+  const issueId = (await Issue.collection.insertOne({ issueId: 'LEGACY', project: projectId })).insertedId;
+  try {
+    await assert.rejects(initialize(), { code: 'LEGACY_VERSIONS' });
+    assert.equal((await Project.collection.findOne({ _id: projectId })).revision, undefined);
+    assert.equal((await Issue.collection.findOne({ _id: issueId })).__v, undefined);
+    await initialize({ allowBackfill: true });
+    assert.equal((await Project.collection.findOne({ _id: projectId })).revision, 0);
+    assert.equal((await Issue.collection.findOne({ _id: issueId })).__v, 0);
+    await initialize();
+  } finally {
+    await Issue.deleteOne({ _id: issueId });
+    await Project.deleteOne({ _id: projectId });
+  }
+});
+
 test('Argon2id, legacy rehash, cookie sessions, CSRF and strict fields', async () => {
   assert.match((await User.findById(owner._id).select('+password')).password, /^\$argon2id/);
   const hash = await bcrypt.hash(password, 4);

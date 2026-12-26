@@ -19,11 +19,16 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: devlog/*/package-lock.json
-      - run: npm --prefix devlog run install:all
+      - name: Install from the Render service root and build the production UI
+        working-directory: devlog/server
+        env:
+          DEVLOG_BUILD_CLIENT: "1"
+        run: npm ci
       - run: npm --prefix devlog/client run lint
-      - run: npm --prefix devlog run build
       - name: Check production assets for demo access
         run: |
+          test -s devlog/client/dist/index.html
+          ls devlog/client/dist/assets/*.js > /dev/null
           if grep -rE "Open demo workspace|/demo|x-devlog-demo" devlog/client/dist/assets --include="*.js" -l; then exit 1; fi
       - run: npm --prefix devlog/server test
       - run: npx playwright install --with-deps chromium

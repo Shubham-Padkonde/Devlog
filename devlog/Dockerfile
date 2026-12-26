@@ -7,7 +7,7 @@ RUN npm run build
 
 FROM node:24-bookworm-slim AS deps
 WORKDIR /app/server
-COPY server/package*.json ./
+COPY server/package*.json server/render-build.js ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
 FROM deps AS worker
