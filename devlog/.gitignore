@@ -8,3 +8,5 @@ client/dist/
 server/test-results/
 client/dist-demo/
 *.dlbk
+
+server/bin/

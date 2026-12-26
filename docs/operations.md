@@ -86,6 +86,16 @@ For `devlog_workspace`, check `devlog_workspace_backups.snapshots` and the Rende
 
 The small-workspace format is capped at 8 MiB of serialized BSON to bound memory and fit one MongoDB document after encoding. Switch to managed backups or the worker below before reaching this limit. A size failure preserves the previous snapshots. These archives include accounts and credentials, membership, issues and comments, sequences and idempotency receipts. They exclude service configuration and secrets.
 
+### Daily private Drive export
+
+The primary Render process can send the first verified snapshot of each UTC day directly to an owner-only Google Drive folder. Set `DEVLOG_DRIVE_FOLDER_ID` and `DEVLOG_DRIVE_TOKEN` on that service alongside the existing backup key. Keep these settings out of the client, source control, workflow inputs and logs. The Render build verifies and installs a pinned Linux rclone binary when a folder is configured. Use the same OAuth client for provisioning and refresh.
+
+Use the Google Drive `drive.file` scope. The destination must be a private folder created by or explicitly authorized for this application. Keep earlier copies made by other clients. A file or folder that appears in the Drive website may be invisible to a new application. The token setting is the Google OAuth token JSON issued by rclone, including its refresh grant. The application uses a short-lived private configuration file for renewal, then removes it. A missing or revoked grant does not affect the primary database or Atlas snapshots.
+
+The uploader runs on successful startup capture and UTC date changes. Each run checks dated snapshots still held in Atlas, uploads missing dates and compares downloaded bytes with the source. It skips the changing `latest` checkpoint. It never deletes or replaces Drive files. A shared folder, ambiguous filename, truncated copy or authentication failure keeps the check pending. Retries use increasing delays up to 30 minutes while awake. Check the Render messages `DevLog Drive backup verified` and `DevLog Drive backup not verified`.
+
+The GitHub workflow **Verify daily Drive backup** requests `/api/health/drive` at 12:58 UTC (18:28 India time) to wake an idle web service. It also supports manual dispatch. The endpoint only reports whether this instance verified today's copy. It accepts no upload parameters and returns no credentials or file contents. The workflow waits up to 12 minutes for confirmation. GitHub may delay schedules or disable scheduled jobs after 60 days of inactivity on public repositories. Monitor the run history, Drive folder and Google storage quota. Reauthorize a revoked or expired grant, keeping the same backup key. An inactive instance catches up on its next start.
+
 ### Recover a snapshot
 
 1. From a verified backup document, save the exact base64 text of its `archive` field in a private `.dlbk` file. Do not decode it, commit it, or put the recovery key alongside it.

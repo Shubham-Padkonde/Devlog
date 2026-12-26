@@ -9,7 +9,7 @@ const { initSocket } = require('./socket/socket');
 const { verify } = require('./middleware/verifyToken');
 const auth = require('./routes/auth');
 
-async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clientDir = 'dist' } = {}) {
+async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clientDir = 'dist', driveReady } = {}) {
   const { origin, hops, production } = require('./services/config').configuration({
     ...process.env,
     REDIS_URL: redisUrl,
@@ -45,6 +45,13 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
     const ok = mongoose.connection.readyState === 1 && (await rt.ready());
     res.status(ok ? 200 : 503).json({ status: ok ? 'ok' : 'unavailable' });
   });
+  // A read-only readiness signal. No file, credential or manual upload route.
+  if (driveReady) {
+    app.get('/api/health/drive', (_req, res) => {
+      const ready = driveReady();
+      res.set('Cache-Control', 'no-store').status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'pending' });
+    });
+  }
   app.get('/metrics', async (req, res) => {
     if (!process.env.METRICS_TOKEN || req.get('Authorization') !== 'Bearer ' + process.env.METRICS_TOKEN)
       return res.sendStatus(404);

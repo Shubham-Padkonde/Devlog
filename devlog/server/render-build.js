@@ -20,3 +20,13 @@ if (process.env.DEVLOG_BUILD_CLIENT === '1') {
   npm(['run', 'build']);
   require('node:fs').accessSync(resolve(client, 'dist/index.html'));
 }
+
+// Use a separate environment so the downloader never receives credentials.
+if (process.env.DEVLOG_DRIVE_FOLDER_ID && process.env.DEVLOG_BUILD_CLIENT === '1') {
+  const { PATH, HOME, TMPDIR, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy } = process.env;
+  require('node:child_process').execFileSync('bash', ['install-rclone.sh'], {
+    cwd: __dirname,
+    env: { PATH, HOME, TMPDIR, HTTPS_PROXY, https_proxy, NO_PROXY, no_proxy },
+    stdio: 'inherit',
+  });
+}

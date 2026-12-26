@@ -1,0 +1,35 @@
+name: Verify daily Drive backup
+on:
+  schedule:
+    # 18:28 Asia/Kolkata. Wake a sleeping instance and wait for authenticated readback.
+    - cron: '58 12 * * *'
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/drive-backup.yml']
+permissions: {}
+concurrency:
+  group: devlog-drive-check
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'Shubham-Padkonde/Devlog'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Wait for the current UTC snapshot to pass Drive verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS+720))
+          while (( SECONDS < deadline )); do
+            if curl --fail --silent --connect-timeout 15 --max-time 75 \
+                https://devlog-ndbq.onrender.com/api/health/drive |
+                jq -e 'type=="object" and .status=="ok"' >/dev/null; then
+              echo "Render confirmed the backup for $(date -u +%F) in Drive."
+              exit 0
+            fi
+            sleep 20
+          done
+          echo '::error::Drive backup unverified. Check the Render backup logs, Google authorization and folder access.'
+          exit 1

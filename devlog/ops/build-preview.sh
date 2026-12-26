@@ -14,7 +14,7 @@ case "${DEVLOG_TEMPORARY:-}" in
   *) echo 'Set DEVLOG_TEMPORARY to 0 (persistent), 1 (disposable) or redirect' >&2; exit 1 ;;
 esac
 # These are runtime credentials. Never pass them to npm scripts or Vite.
-unset MONGO_URI JWT_SECRET DEVLOG_BACKUP_KEY REDIS_URL METRICS_TOKEN OTEL_EXPORTER_OTLP_HEADERS
+unset MONGO_URI JWT_SECRET DEVLOG_BACKUP_KEY DEVLOG_DRIVE_TOKEN DEVLOG_DRIVE_FOLDER_ID REDIS_URL METRICS_TOKEN OTEL_EXPORTER_OTLP_HEADERS
 npm --prefix server ci --include=dev --no-fund --no-audit
 npm --prefix client ci --include=dev --no-fund --no-audit
 VITE_TEMPORARY_WORKSPACE="$DEVLOG_TEMPORARY" npm --prefix client run build

@@ -98,7 +98,7 @@ async function snapshot(db, secret, date = new Date()) {
   return counts;
 }
 
-function schedule({ db, secret, server, log, interval = 60000 }) {
+function schedule({ db, secret, server, log, drive, interval = 60000 }) {
   keyOf(secret);
   let dirty = true;
   let lastDay;
@@ -106,12 +106,16 @@ function schedule({ db, secret, server, log, interval = 60000 }) {
   function run() {
     if (active) return active;
     const now = new Date();
-    if (!dirty && day(now) === lastDay) return;
+    if (!dirty && day(now) === lastDay) {
+      drive?.tick();
+      return;
+    }
     dirty = false;
     active = snapshot(db, secret, now)
       .then((counts) => {
         lastDay = day(now);
         log.info({ counts }, 'DevLog snapshot verified');
+        drive?.tick();
       })
       .catch((err) => {
         dirty = true;
@@ -140,6 +144,7 @@ function schedule({ db, secret, server, log, interval = 60000 }) {
     server.off('request', observe);
     await active;
     if (dirty) await run();
+    await drive?.stop();
   };
 }
 
