@@ -13,17 +13,26 @@ async function start() {
     );
     return;
   }
-  const { mongo, port } = configuration();
+  const { mongo, existingDb, port } = configuration();
   stage = 'dependencies';
   const tracing = require('./tracing');
   const mongoose = require('mongoose');
   stage = 'database connection';
   mongoose.set('maxTimeMS', 12000);
   await mongoose.connect(mongo, {
+    ...(existingDb && { dbName: existingDb }),
     serverSelectionTimeoutMS: 5000,
     socketTimeoutMS: 15000,
     waitQueueTimeoutMS: 12000,
   });
+  if (existingDb) {
+    // Check the restored database before importing models that can create collections.
+    stage = 'restored database verification';
+    const collections = await mongoose.connection.db.listCollections({}, { nameOnly: true }).toArray();
+    if (!['users', 'projects', 'issues'].every((name) => collections.some((c) => c.name === name))) {
+      throw Error('Restored database is incomplete');
+    }
+  }
   stage = 'application dependencies';
   const { createApp } = require('./app');
   const { initialize } = require('./services/db');

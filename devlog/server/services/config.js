@@ -42,6 +42,9 @@ function configuration(env = process.env) {
   } catch {
     invalid('MONGO_URI');
   }
-  return { mongo, origin, port, hops, redisUrl, production };
+  const existingDb = env.MONGO_EXISTING_DB;
+  if (existingDb !== undefined && (!/^[a-zA-Z0-9_-]{1,63}$/.test(existingDb) ||
+      /^(admin|config|local)$/i.test(existingDb))) invalid('MONGO_EXISTING_DB');
+  return { mongo, existingDb, origin, port, hops, redisUrl, production };
 }
 module.exports = { configuration };

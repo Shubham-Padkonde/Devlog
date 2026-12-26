@@ -25,17 +25,20 @@ Set `NODE_VERSION=24`, `NODE_ENV=production` and the exact HTTPS service origin 
 
 If MongoDB reports `querySrv ENOTFOUND`, check whether the configured Atlas cluster is active and whether the MongoDB hostname still matches the Atlas connection dialog. Resume an inactive free cluster before retrying. A DNS failure occurs before authentication. Never log a connection string or paste it into a ticket.
 
-### Temporary redirect during Atlas recovery
+### Restoring the original Render service
 
-Only the original service at `devlog-ndbq.onrender.com` should set `DEVLOG_LEGACY_REDIRECT=1`. Its standard start command then serves a temporary browser redirect to [the disposable workspace](https://devlog-workspace-sp.onrender.com/). Database and signing settings stay in Render. This mode never connects to Atlas. Only the login and registration paths carry over. All projects, accounts and sessions remain separate.
+The [primary service](https://devlog-ndbq.onrender.com/) runs the full application with `DEVLOG_LEGACY_REDIRECT=0`. Set `CLIENT_URL` to that origin without the trailing slash. Keep the database credentials and signing key in Render. When moving to a verified copy on the same cluster, set `MONGO_EXISTING_DB` to the copy's name. Verify all user, project and issue IDs, account and owner relationships, version fields and issue numbers before switching. The original database stays available for recovery. Point any backup jobs at the active copy as well.
 
-Use the root URL to verify a 302 and check the destination's `/api/health` separately. The original API, including its own health endpoint, returns 503 during recovery. Keep the original service's TCP check while it serves redirects. To return to the application, verify Atlas DNS, access, backups and migration readiness first. Then set the flag to `0`, redeploy and run the normal application checks above. A database error never enables this mode automatically.
+Check the primary service directly. Confirm `/api/health` returns 200 with status `ok`, test an account and project across a new deployment and confirm those records in Atlas. Only then retire the [disposable preview](https://devlog-workspace-sp.onrender.com/) by setting `DEVLOG_TEMPORARY=redirect` on that service and deploying the same release. This runs a small HTTP listener without MongoDB. Its Render health probe returns status `redirect`. Monitor the primary service separately. Browser requests for login and registration retain their path. Other browser links return to the primary root. Private paths, query parameters, fragments and API writes never transfer. Disposable data cannot be recovered from the preview after it shuts down.
+
+Never redirect both hosts at once. The older `DEVLOG_LEGACY_REDIRECT=1` setting on the primary is only for a separate, independently verified preview during recovery. After cutover, restore service using the active Atlas database and a compatible build. Do not revert to an older database without reconciling new writes.
 
 ## Configuration
 
 | Variable | Use |
 | --- | --- |
 | MONGO_URI | Required database-specific connection string for a replica set or sharded cluster. Use a least-privilege account with permission to create application collections and indexes when initializing. |
+| MONGO_EXISTING_DB | Optional application database override on the same cluster. Requires existing users, projects and issues collections before models can initialize. Leave unset for a fresh database. |
 | CLIENT_URL | Required HTTPS origin in production. The server checks browser origins and requires X-DevLog set to 1 on non-safe requests. Preserve Origin on proxy and WebSocket requests. |
 | JWT_SECRET | At least 32 characters with no surrounding whitespace. Shared private signing key across web processes. Rotating it signs everyone out. |
 | PORT | Integer from 1 through 65535, default 5000. |

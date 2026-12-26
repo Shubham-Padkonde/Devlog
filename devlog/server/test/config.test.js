@@ -14,6 +14,7 @@ test('settings fail closed without disclosing the invalid values', () => {
   const invalid = {
     JWT_SECRET: [undefined, '', ' '.repeat(50), 'short', 'a'.repeat(31), '  ' + randomUUID()],
     MONGO_URI: [undefined, '', 'https://example.test', 'mongodb://host', 'mongodb://host:bogus/private'],
+    MONGO_EXISTING_DB: ['', 'admin', 'config', 'LOCAL', 'a'.repeat(64), 'db?x', 'db/path', ' db'],
     CLIENT_URL: [
       undefined,
       '',
