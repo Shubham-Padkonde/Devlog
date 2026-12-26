@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { Plus } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { api, message, requestKey, refresh } from '../utils/api';
 import { useDraft } from '../hooks/useDraft';
 import { useDelayed, useWorkspace } from '../hooks/data';
 import { Avatar, Modal, Conflicts, ProjectIcon, SearchField, Failure } from './Kit';
 
-export function ProjectForm({ project, close, saved }) {
+export function ProjectForm({ project, close, saved, deleting, deleted }) {
   const editor = useDraft({
     name: project?.name || '',
     description: project?.description || '',
@@ -17,6 +17,18 @@ export function ProjectForm({ project, close, saved }) {
   const [busy, set] = useState(false);
   const [error, report] = useState('');
   const [send] = useState(requestKey);
+  const [confirmation, confirm] = useState(deleting ? project.revision : null);
+  async function remove() {
+    if (busy || confirmation !== project.revision) return;
+    set(true);
+    try {
+      await send('delete', '/projects/' + project._id, { expectedRevision: confirmation });
+      deleted();
+    } catch (err) {
+      report(message(err));
+      set(false);
+    }
+  }
   async function submit(e) {
     e.preventDefault();
     if (busy || !editor.canSave) return;
@@ -34,6 +46,55 @@ export function ProjectForm({ project, close, saved }) {
       if (err.response?.status === 409) refresh();
       set(false);
     }
+  }
+  if (confirmation !== null) {
+    const count = Object.values(project.counts).reduce((sum, value) => sum + value, 0);
+    const changed = confirmation !== project.revision;
+    function cancel() {
+      if (busy) return;
+      report('');
+      if (deleting) close();
+      else confirm(null);
+    }
+    return (
+      <Modal key="delete" label="Delete project?" close={cancel}>
+        <p className="project-warning">
+          This permanently deletes <strong>{project.name}</strong> for everyone
+          {count > 0 && (
+            <>
+              , including {count} {count === 1 ? 'issue' : 'issues'} and all comments
+            </>
+          )}
+          . This cannot be undone.
+        </p>
+        {changed ? (
+          <p role="alert">The project changed. Review the updated details before confirming again.</p>
+        ) : (
+          error && <p role="alert">{error}</p>
+        )}
+        <div className="actions">
+          <button data-focus className="btn" disabled={busy} onClick={cancel}>
+            Cancel
+          </button>
+          {changed ? (
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={() => {
+                report('');
+                confirm(project.revision);
+              }}
+            >
+              Review changes
+            </button>
+          ) : (
+            <button className="btn delete-confirm" disabled={busy} onClick={remove}>
+              {busy ? 'Deleting…' : 'Delete project'}
+            </button>
+          )}
+        </div>
+      </Modal>
+    );
   }
   return (
     <Modal label={project ? 'Edit project' : 'New project'} close={close}>
@@ -77,6 +138,19 @@ export function ProjectForm({ project, close, saved }) {
         <Conflicts editor={editor} />
         {error && <p role="alert">{error}</p>}
         <div className="actions">
+          {project && (
+            <button
+              type="button"
+              className="btn danger project-delete"
+              disabled={busy}
+              onClick={() => {
+                report('');
+                confirm(project.revision);
+              }}
+            >
+              <Trash2 size={15} /> Delete project
+            </button>
+          )}
           <button type="button" className="btn" onClick={close}>
             Cancel
           </button>

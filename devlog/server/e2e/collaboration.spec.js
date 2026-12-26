@@ -175,6 +175,47 @@ test('owner removes a member with a drawer, a creation dialog and My issues open
   await expect(drawer.getByText('Project unavailable')).toBeVisible();
 });
 
+test('creator deletes from mobile, member loses access and a stale confirmation cannot delete', async ({
+  team,
+}) => {
+  const {
+    owner: { page: creator },
+    member: { page: invited },
+    project,
+    link,
+  } = team;
+  await creator.setViewportSize({ width: 375, height: 812 });
+  await Promise.all([creator.goto(url + '/projects'), invited.goto(url + '/dashboard')]);
+  await Promise.all([live(creator), live(invited)]);
+  const action = 'Delete project ' + project.name;
+  await expect(invited.locator('.project-row')).toContainText(project.name);
+  await expect(button(invited, action)).toHaveCount(0);
+  await expect(button(invited, 'Edit ' + project.name)).toHaveCount(0);
+  await button(creator, 'Edit ' + project.name).click();
+  await button(creator, 'Delete project').click();
+  await expect(creator.getByRole('dialog')).toContainText('1 issue and all comments');
+  await button(creator, 'Cancel').click();
+  await expect(field(creator, 'Project name')).toHaveValue(project.name);
+  await button(creator, 'Cancel').click();
+  await button(creator, action).click();
+  await expect(button(creator, 'Cancel')).toBeFocused();
+  await post(invited, 'issues', { projectId: project._id, title: 'New work' });
+  await expect(button(creator, 'Review changes')).toBeVisible();
+  await expect(button(creator, 'Delete project')).toHaveCount(0);
+  await invited.goto(link);
+  await live(invited);
+  await expect(invited.getByRole('dialog')).toBeVisible();
+  await button(creator, 'Review changes').click();
+  await expect(creator.getByRole('dialog')).toContainText('2 issues and all comments');
+  await button(creator, 'Delete project').click();
+  await expect(creator.getByText('Create your first project')).toBeVisible();
+  await expect(invited.getByRole('dialog')).toHaveCount(0);
+  await expect(invited.getByText('Project unavailable')).toBeVisible();
+  await expect(invited.locator('body')).not.toContainText(project.name);
+  await creator.reload();
+  await expect(creator.getByText('Create your first project')).toBeVisible();
+});
+
 test('a failed reconnect stays Syncing and delayed replies cannot replace newer data', async ({ team }) => {
   const { owner, member, board, issue } = team;
   const page = member.page;
