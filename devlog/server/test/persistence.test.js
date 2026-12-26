@@ -91,6 +91,9 @@ test('Render keeps accounts, sessions, projects and issues when the web instance
   assert.match(wrongDb.stderr, /restored database verification/);
   config.MONGO_EXISTING_DB = 'restart_test';
   await start();
+  // The backup key alone must never enable the export route.
+  assert.equal((await fetch(origin + 'backup/daily')).status, 401);
+  assert.equal((await fetch(origin + 'backup/daily', { headers })).status, 404);
   assert.equal((await request('auth/me')).user._id, user._id);
   delete headers.Cookie;
   assert.equal((await request('auth/login', credentials)).user._id, user._id);

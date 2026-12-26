@@ -8,6 +8,7 @@
     "postinstall": "node render-build.js",
     "dev": "node --watch index.js",
     "demo": "node demo.js",
+    "pretest": "node -e \"require('mongodb-memory-server-core').MongoBinary.getPath({ version: '8.0.12' })\"",
     "test": "node --test test/*.test.js",
     "e2e": "playwright test",
     "worker": "node backup.js"
@@ -33,6 +34,7 @@
     "express-rate-limit": "^8.7.6",
     "helmet": "^9.0.0",
     "ioredis": "^6.2.0",
+    "jose": "^6.3.1",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.6.3",
     "pino": "^10.4.0",

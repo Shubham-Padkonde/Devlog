@@ -40,7 +40,16 @@ async function start() {
   stage = 'database initialization';
   await initialize({ allowBackfill: process.env.ALLOW_LEGACY_BACKFILL === '1' });
   stage = 'web server and Redis';
-  const { server, close } = await createApp();
+  const { DEVLOG_BACKUP_KEY, DEVLOG_GITHUB_BACKUP_TARGET } = process.env;
+  const { server, close } = await createApp({
+    backupRouter: DEVLOG_BACKUP_KEY && DEVLOG_GITHUB_BACKUP_TARGET
+      ? require('./services/github-backup').backupRouter({
+          db: mongoose.connection.db,
+          secret: DEVLOG_BACKUP_KEY,
+          target: DEVLOG_GITHUB_BACKUP_TARGET,
+        })
+      : undefined,
+  });
   const stopSnapshots = process.env.DEVLOG_BACKUP_KEY
     ? require('./services/snapshots').schedule({
         db: mongoose.connection.db,

@@ -86,6 +86,16 @@ For `devlog_workspace`, check `devlog_workspace_backups.snapshots` and the Rende
 
 The small-workspace format is capped at 8 MiB of serialized BSON to bound memory and fit one MongoDB document after encoding. Switch to managed backups or the worker below before reaching this limit. A size failure preserves the previous snapshots. These archives include accounts and credentials, membership, issues and comments, sequences and idempotency receipts. They exclude service configuration and secrets.
 
+### Daily copy to a private GitHub repository
+
+On the primary Render service only, set `DEVLOG_GITHUB_BACKUP_TARGET` to `owner/repository:owner_numeric_id:repository_numeric_id` for a dedicated private repository. Verify the numeric IDs through the GitHub API. The backup key stays on the server. Leave the target unset to disable all export routes. Keep the backup repository private and restrict write access, including who can edit the workflow.
+
+The private repository runs `.github/workflows/snapshot.yml` on main using a GitHub-hosted runner. Its scheduled runs wake the app at 05:13 and 17:13 UTC, with manual dispatch available for a retry. GitHub may delay a scheduled start. Both runs verify the same first snapshot for that UTC day. The second run allows recovery after an outage. Keep GitHub Actions enabled and monitor its included minutes, storage usage and run history.
+
+The job requests a short-lived GitHub OIDC identity with audience `devlog-daily-backup`. Render verifies the signature against GitHub's published signing keys and checks the issuer, expiry, age, private visibility, owner and repository IDs, name, branch, workflow path, runner and event. Only that workflow can read the retained date list and encrypted daily files from `/api/backup/daily`. There is no capture, overwrite, restore or mutable checkpoint operation in this interface. OAuth grants, deploy keys, Atlas credentials and decryption keys are unnecessary on the runner.
+
+The job creates missing `snapshots/DevLog-YYYY-MM-DD.dlbk` files and compares the bytes read back from GitHub to the authenticated source. It must fail on a mismatch. Never make the repository public, even temporarily. Reverting visibility cannot retract files already downloaded. To recover, use the raw file from the intended private commit as input to the isolated restore procedure below. A complete day with no successful capture cannot be reconstructed later.
+
 ### Recover a snapshot
 
 1. From a verified backup document, save the exact base64 text of its `archive` field in a private `.dlbk` file. Do not decode it, commit it, or put the recovery key alongside it.

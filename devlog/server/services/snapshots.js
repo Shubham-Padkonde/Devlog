@@ -1,4 +1,4 @@
-// Small Render deployments. Never expose an HTTP route for a backup or a restore.
+// Small Render deployments. Capture and restore stay internal. Export only verified ciphertext.
 const { createCipheriv, createDecipheriv, randomBytes } = require('node:crypto');
 const { promisify } = require('node:util');
 const gzip = promisify(require('node:zlib').gzip);
@@ -98,14 +98,32 @@ async function snapshot(db, secret, date = new Date()) {
   return counts;
 }
 
-function schedule({ db, secret, server, log, interval = 60000 }) {
+// Authenticate both the ciphertext and its binding to the requested database and day.
+async function readDaily(db, secret, stamp) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(stamp)) throw Error('Invalid day');
+  const store = db.client.db(db.databaseName + '_backups').collection('snapshots');
+  const row = await store.findOne({ _id: stamp }, { maxTimeMS: 8000 });
+  if (!row || day(row.createdAt) !== stamp) throw Error('Missing daily snapshot');
+  if (Buffer.from(row.archive, 'base64').toString('base64') !== row.archive) throw Error('Invalid encoding');
+  const data = BSON.deserialize(await open(row.archive, secret));
+  if (
+    data.source !== db.databaseName ||
+    data.createdAt.getTime() !== row.createdAt.getTime() ||
+    !names.every((name) =>
+      Array.isArray(data.collections[name]) && data.collections[name].length === row.counts[name]
+    )
+  ) throw Error('Snapshot metadata mismatch');
+  return row.archive;
+}
+
+function schedule({ db, secret, server, log, interval = 60000, clock = () => new Date() }) {
   keyOf(secret);
   let dirty = true;
   let lastDay;
   let active;
   function run() {
     if (active) return active;
-    const now = new Date();
+    const now = clock();
     if (!dirty && day(now) === lastDay) return;
     dirty = false;
     active = snapshot(db, secret, now)
@@ -143,4 +161,4 @@ function schedule({ db, secret, server, log, interval = 60000 }) {
   };
 }
 
-module.exports = { schedule, snapshot, open, names };
+module.exports = { schedule, snapshot, open, names, readDaily };
