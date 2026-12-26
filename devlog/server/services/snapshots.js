@@ -1,0 +1,146 @@
+// Small Render deployments. Never expose an HTTP route for a backup or a restore.
+const { createCipheriv, createDecipheriv, randomBytes } = require('node:crypto');
+const { promisify } = require('node:util');
+const gzip = promisify(require('node:zlib').gzip);
+const gunzip = promisify(require('node:zlib').gunzip);
+const { BSON } = require('mongoose').mongo;
+
+const names = ['users', 'projects', 'issues', 'sequences', 'receipts'];
+const limit = 8 * 1024 * 1024;
+const header = Buffer.from('DevLog/1');
+const day = (date) => date.toISOString().slice(0, 10);
+
+function keyOf(secret) {
+  if (!/^[a-f0-9]{64}$/i.test(secret)) throw Error('Invalid configuration for DEVLOG_BACKUP_KEY');
+  return Buffer.from(secret, 'hex');
+}
+
+async function capture(db, date) {
+  return db.client.withSession((session) =>
+    session.withTransaction(
+      async () => {
+        const collections = {};
+        let bytes = 0;
+        for (const name of names) {
+          const rows = (collections[name] = []);
+          // Preserve BSON types, including IDs, timestamps and password hashes.
+          const cursor = db.collection(name).find({}, { session, raw: true, batchSize: 100 });
+          for await (const row of cursor) {
+            bytes += row.length;
+            if (bytes > limit) throw Error('Snapshot size limit exceeded');
+            rows.push(row);
+          }
+        }
+        const data = BSON.serialize({ source: db.databaseName, createdAt: date, collections });
+        if (data.length > limit) throw Error('Snapshot size limit exceeded');
+        return data;
+      },
+      { readConcern: { level: 'snapshot' }, readPreference: 'primary', timeoutMS: 45000 }
+    )
+  );
+}
+
+async function seal(data, secret) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', keyOf(secret), nonce);
+  cipher.setAAD(header);
+  const body = Buffer.concat([cipher.update(await gzip(data)), cipher.final()]);
+  return Buffer.concat([header, nonce, cipher.getAuthTag(), body]).toString('base64');
+}
+
+async function open(archive, secret) {
+  const file = Buffer.from(archive, 'base64');
+  if (!file.subarray(0, 8).equals(header)) throw Error('Unsupported snapshot format');
+  const cipher = createDecipheriv('aes-256-gcm', keyOf(secret), file.subarray(8, 20));
+  cipher.setAAD(header);
+  cipher.setAuthTag(file.subarray(20, 36));
+  const compressed = Buffer.concat([cipher.update(file.subarray(36)), cipher.final()]);
+  return gunzip(compressed, { maxOutputLength: limit });
+}
+
+async function snapshot(db, secret, date = new Date()) {
+  const store = db.client.db(db.databaseName + '_backups').collection('snapshots');
+  const stamp = day(date);
+  const previous = await store.findOne({ _id: 'latest' });
+  if (previous) await open(previous.archive, secret); // Reject accidental key rotation before a write.
+  const data = await capture(db, date);
+  const archive = await seal(data, secret);
+  const counts = Object.fromEntries(
+    Object.entries(BSON.deserialize(data).collections).map(([name, docs]) => [name, docs.length])
+  );
+  const record = { createdAt: date, archive, counts };
+  const majority = { writeConcern: { w: 'majority' } };
+
+  // Keep the first point of the UTC day. A deployment or edit never replaces it.
+  const daily = await store.updateOne(
+    { _id: stamp },
+    { $setOnInsert: record },
+    { upsert: true, ...majority }
+  );
+  const stored = await store.findOne({ _id: stamp });
+  const original = await open(stored.archive, secret);
+  if (daily.upsertedCount && !original.equals(data)) throw Error('Daily snapshot verification failed');
+
+  // A slow older instance must not roll back a more recent checkpoint.
+  await store.updateOne({ _id: 'latest' }, { $setOnInsert: record }, { upsert: true, ...majority });
+  await store.updateOne({ _id: 'latest', createdAt: { $lt: date } }, { $set: record }, majority);
+  const latest = await store.findOne({ _id: 'latest' });
+  const verified = await open(latest.archive, secret);
+  if (latest.createdAt <= date && !verified.equals(data)) throw Error('Checkpoint verification failed');
+
+  // Prune only this backup collection, after a successful authenticated readback.
+  const stale = await store
+    .find({ _id: /^\d{4}-\d{2}-\d{2}$/ }, { projection: { _id: 1 } })
+    .sort({ _id: -1 })
+    .skip(14)
+    .toArray();
+  if (stale.length) await store.deleteMany({ _id: { $in: stale.map((r) => r._id) } }, majority);
+  return counts;
+}
+
+function schedule({ db, secret, server, log, interval = 60000 }) {
+  keyOf(secret);
+  let dirty = true;
+  let lastDay;
+  let active;
+  function run() {
+    if (active) return active;
+    const now = new Date();
+    if (!dirty && day(now) === lastDay) return;
+    dirty = false;
+    active = snapshot(db, secret, now)
+      .then((counts) => {
+        lastDay = day(now);
+        log.info({ counts }, 'DevLog snapshot verified');
+      })
+      .catch((err) => {
+        dirty = true;
+        log.error(
+          { code: err.code, sizeLimit: err.message === 'Snapshot size limit exceeded' },
+          'DevLog snapshot failed, retry scheduled'
+        );
+      })
+      .finally(() => {
+        active = undefined;
+      });
+    return active;
+  }
+  function observe(req, res) {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return;
+    res.once('finish', () => {
+      if (res.statusCode < 300) dirty = true;
+    });
+  }
+  server.on('request', observe);
+  const timer = setInterval(run, interval);
+  timer.unref();
+  run(); // Catch up on cold starts, including after a missed UTC midnight.
+  return async () => {
+    clearInterval(timer);
+    server.off('request', observe);
+    await active;
+    if (dirty) await run();
+  };
+}
+
+module.exports = { schedule, snapshot, open, names };

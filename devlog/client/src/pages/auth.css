@@ -86,26 +86,6 @@
   inset: 0;
   background: linear-gradient(#180e3b1a, transparent 25%, #150d390f 64%, #100c3436);
 }
-.sky-toggle {
-  position: absolute;
-  bottom: max(18px, env(safe-area-inset-bottom));
-  right: max(20px, env(safe-area-inset-right));
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  background: #201c45a6;
-  color: white;
-  border: 1px solid #ffffff40;
-  border-radius: 50%;
-  backdrop-filter: blur(10px);
-}
-.sky-toggle:hover {
-  background: #282050;
-}
-.twilight[data-paused='true'] * {
-  animation-play-state: paused;
-}
 @keyframes moonlight {
   from { transform: translateY(3px) rotate(-5deg); }
   to { transform: translateY(-5px) rotate(-10deg); }
@@ -258,14 +238,5 @@
     top: clamp(26px, 50svh - 310px, 9svh);
     left: 14%;
     width: 55px;
-  }
-  .sky-toggle {
-    bottom: max(14px, env(safe-area-inset-bottom));
-    right: 16px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sky-toggle {
-    display: none;
   }
 }

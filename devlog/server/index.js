@@ -41,6 +41,14 @@ async function start() {
   await initialize({ allowBackfill: process.env.ALLOW_LEGACY_BACKFILL === '1' });
   stage = 'web server and Redis';
   const { server, close } = await createApp();
+  const stopSnapshots = process.env.DEVLOG_BACKUP_KEY
+    ? require('./services/snapshots').schedule({
+        db: mongoose.connection.db,
+        secret: process.env.DEVLOG_BACKUP_KEY,
+        server,
+        log,
+      })
+    : undefined;
   server.on('error', () => {
     log.error('Unable to listen on configured port');
     process.exit(1);
@@ -48,6 +56,7 @@ async function start() {
   server.listen(port, '0.0.0.0', () => log.info('DevLog listening'));
   const stop = async () => {
     await close();
+    await stopSnapshots?.();
     await mongoose.disconnect();
     await tracing.shutdown?.();
     process.exit(0);
