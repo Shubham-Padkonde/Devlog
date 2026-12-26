@@ -383,3 +383,29 @@ test('two owner tabs resolve a project conflict and a 65-card board locks partia
   await expect(a.locator('.card')).toHaveCount(1);
   await expect(handles).toHaveCount(0);
 });
+
+test('sign-in scenery blurs independently and respects pause and reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(url + '/projects');
+  const scene = page.locator('.twilight');
+  const stars = scene.locator('.meteor').first();
+  await expect(stars).toHaveCSS('animation-play-state', 'running');
+  await field(page, 'Email').hover();
+  await expect(scene).toHaveCSS('filter', /blur\(3px\)/);
+  await expect(page.getByRole('form')).toHaveCSS('filter', 'none');
+  await field(page, 'Password').fill('example');
+  await button(page, 'Show password').click();
+  await expect(field(page, 'Password')).toHaveAttribute('type', 'text');
+  await button(page, 'Pause background animation').click();
+  await expect(stars).toHaveCSS('animation-play-state', 'paused');
+  await page.getByRole('link', { name: 'Create account' }).click();
+  await expect(field(page, 'Full name')).toBeVisible();
+  await expect(stars).toHaveCSS('animation-play-state', 'paused');
+  await button(page, 'Play background animation').click();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(stars).toHaveCSS('animation-name', 'none');
+  await expect(page.locator('.sky-toggle')).toBeHidden();
+  await expect(field(page, 'Email')).toBeEditable();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

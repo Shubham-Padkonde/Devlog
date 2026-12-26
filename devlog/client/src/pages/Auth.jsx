@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { cache, api, message, clearPrivateQueries } from '../utils/api';
 import { Logo } from '../components/Kit';
+import Twilight from '../components/Twilight';
+import './auth.css';
 
 export default function Auth({ register, returnTo, demo }) {
   const navigate = useNavigate();
@@ -27,6 +29,8 @@ export default function Auth({ register, returnTo, demo }) {
   return (
     <main className="auth">
       <form
+        aria-labelledby="auth-title"
+        aria-describedby="auth-help"
         onSubmit={(e) => {
           e.preventDefault();
           signIn(
@@ -36,26 +40,27 @@ export default function Auth({ register, returnTo, demo }) {
         }}
       >
         <Logo />
-        <h1>{register ? 'Create your account' : 'Welcome back'}</h1>
-        <p>
+        <h1 id="auth-title">{register ? 'Create your account' : 'Welcome back'}</h1>
+        <p id="auth-help">
           {import.meta.env.VITE_TEMPORARY_WORKSPACE === '1'
-            ? 'Temporary workspace. Use test details only. Accounts and projects reset when this server sleeps or restarts.'
+            ? 'Temporary workspace. Use test details only. Data resets when the server sleeps or restarts.'
             : register ? 'Set up your DevLog workspace.' : 'Sign in to your DevLog workspace.'}
         </p>
         {register && (
           <label>
             Full name
-            <input name="name" autoComplete="name" required maxLength={90} />
+            <input name="name" autoComplete="name" placeholder="Your full name" required maxLength={90} />
           </label>
         )}
         <label>
           Email
           <input name="email" type="email" autoComplete="email" required placeholder="you@company.com" />
         </label>
-        <label>
-          Password
+        <div className="password-field">
+          <label htmlFor="account-password">Password</label>
           <div className="password">
             <input
+              id="account-password"
               name="password"
               type={visible ? 'text' : 'password'}
               required
@@ -72,7 +77,7 @@ export default function Auth({ register, returnTo, demo }) {
               {visible ? <EyeOff /> : <Eye />}
             </button>
           </div>
-        </label>
+        </div>
         {error && <p role="alert">{error}</p>}
         <button className="btn primary" disabled={busy}>
           {busy ? 'Please wait…' : register ? 'Create account' : 'Sign in'}
@@ -88,6 +93,7 @@ export default function Auth({ register, returnTo, demo }) {
           <Link to={register ? '/login' : '/register'}>{register ? 'Sign in' : 'Create account'}</Link>
         </p>
       </form>
+      <Twilight />
     </main>
   );
 }
