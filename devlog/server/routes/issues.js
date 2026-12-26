@@ -125,8 +125,6 @@ router.put('/:id', (req, res) =>
   modify(req, res, async (issue, project, session) => {
     const { expectedVersion, ...input } = z
       .strictObject(fields)
-      // Only the move endpoint can change lanes and renumber both columns.
-      .omit({ status: true })
       .partial()
       .extend({ expectedVersion: version })
       .parse(req.body);
