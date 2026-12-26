@@ -25,6 +25,12 @@ Set `NODE_VERSION=24`, `NODE_ENV=production` and the exact HTTPS service origin 
 
 If MongoDB reports `querySrv ENOTFOUND`, check whether the configured Atlas cluster is active and whether the MongoDB hostname still matches the Atlas connection dialog. Resume an inactive free cluster before retrying. A DNS failure occurs before authentication. Never log a connection string or paste it into a ticket.
 
+### Temporary redirect during Atlas recovery
+
+Only the original service at `devlog-ndbq.onrender.com` should set `DEVLOG_LEGACY_REDIRECT=1`. Its standard start command then serves a temporary browser redirect to [the disposable workspace](https://devlog-workspace-sp.onrender.com/). Database and signing settings stay in Render. This mode never connects to Atlas. Only the login and registration paths carry over. All projects, accounts and sessions remain separate.
+
+Use the root URL to verify a 302 and check the destination's `/api/health` separately. The original API, including its own health endpoint, returns 503 during recovery. Keep the original service's TCP check while it serves redirects. To return to the application, verify Atlas DNS, access, backups and migration readiness first. Then set the flag to `0`, redeploy and run the normal application checks above. A database error never enables this mode automatically.
+
 ## Configuration
 
 | Variable | Use |
