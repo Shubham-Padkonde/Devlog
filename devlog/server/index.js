@@ -11,10 +11,11 @@ async function start() {
   const { initialize } = require('./services/db');
   const { log } = require('./services/runtime');
   stage = 'database connection';
+  mongoose.set('maxTimeMS', 12000);
   await mongoose.connect(mongo, {
     serverSelectionTimeoutMS: 5000,
     socketTimeoutMS: 15000,
-    timeoutMS: 12000,
+    waitQueueTimeoutMS: 12000,
   });
   stage = 'database initialization';
   await initialize({ allowBackfill: process.env.ALLOW_LEGACY_BACKFILL === '1' });
