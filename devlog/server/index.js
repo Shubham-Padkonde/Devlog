@@ -3,13 +3,20 @@ const { configuration } = require('./services/config');
 
 let stage = 'configuration';
 async function start() {
+  // The old Render hostname can temporarily serve redirects instead of the app.
+  // Never switch modes in response to a database or configuration failure.
+  if (process.env.DEVLOG_LEGACY_REDIRECT === '1') {
+    const { legacyRedirect } = require('./services/legacyRedirect');
+    const server = legacyRedirect(process.env.RENDER_EXTERNAL_HOSTNAME);
+    server.listen(Number(process.env.PORT ?? 5000), '0.0.0.0', () =>
+      console.info(JSON.stringify({ message: 'DevLog redirect listening' }))
+    );
+    return;
+  }
   const { mongo, port } = configuration();
   stage = 'dependencies';
   const tracing = require('./tracing');
   const mongoose = require('mongoose');
-  const { createApp } = require('./app');
-  const { initialize } = require('./services/db');
-  const { log } = require('./services/runtime');
   stage = 'database connection';
   mongoose.set('maxTimeMS', 12000);
   await mongoose.connect(mongo, {
@@ -17,6 +24,10 @@ async function start() {
     socketTimeoutMS: 15000,
     waitQueueTimeoutMS: 12000,
   });
+  stage = 'application dependencies';
+  const { createApp } = require('./app');
+  const { initialize } = require('./services/db');
+  const { log } = require('./services/runtime');
   stage = 'database initialization';
   await initialize({ allowBackfill: process.env.ALLOW_LEGACY_BACKFILL === '1' });
   stage = 'web server and Redis';
