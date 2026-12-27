@@ -70,15 +70,15 @@ Local Debian 13 x86-64 sandbox, AMD EPYC 9V74, nine visible CPUs, Node 24.24.0, 
 | Manual first page of 1,024 issues | 33.1 ms | 59.3 ms |
 | Newest first, 128 matches among 1,024 issues | 37.0 ms | 230.1 ms |
 
-Each row uses 30 serial authenticated loopback HTTP reads after a warm-up, nearest-rank percentiles, concurrent test files and no external network. First Today and handoff reads took 31.9 and 20.8 ms on an already running service. Production cold starts, hosted infrastructure, live backup destinations and the ten-user 10,000-issue milestone remain unverified. At this initial checkpoint both queues were unpaged. See the follow-up below. Recovery receipts require retention by the recovery operator.
+Each row uses 30 serial authenticated loopback HTTP reads after a warm-up, nearest-rank percentiles, concurrent test files and no external network. First Today and handoff reads took 31.9 and 20.8 ms on an already running service. At this checkpoint, production cold starts, hosted infrastructure, live backup destinations and the ten-user 10,000-issue milestone were unverified. At this initial checkpoint both queues were unpaged. See the follow-up below. Recovery receipts require retention by the recovery operator.
 
 ### Product validation, scheduled separately
 
-Use the [five-team script](handoff.md#five-team-pilot-script) with the owner's consenting pilot teams. Check whether a returning developer identifies the correct unresolved request within one minute and can prepare a verified handoff within 90 seconds. Record help and errors when teams are available. No one was invited. Dependency claims, Viewer permissions, pending invitations, CSV migration, sprint reporting and GitHub integration remain future work. The first implementation check for milestone 2 is a new user creating a title-only issue in an empty project and removing an isolated sample project without affecting it.
+Use the [five-team script](handoff.md#five-team-pilot-script) with the owner's consenting pilot teams. Check whether a returning developer identifies the correct unresolved request within one minute and can prepare a verified handoff within 90 seconds. Record help and errors when teams are available. No one was invited. The pilot does not gate development. The second milestone below covers onboarding, permissions, invitations and dependencies.
 
 ### Milestone 1 acceptance recheck on 27 December 2026
 
-Started from `206f7b2`. The owner independently verified that checkpoint in CI. The following results are from a fresh local rehearsal.
+Started from `206f7b2`. The owner independently verified that checkpoint in CI. [Review versions and paging follow-up](https://github.com/Shubham-Padkonde/Devlog/commit/a5de9c6859a62871b667a30aea3a3a909892e1c2). The following results are from a fresh local rehearsal.
 
 | Acceptance condition | Result and reproducible evidence |
 | --- | --- |
@@ -89,3 +89,32 @@ Started from `206f7b2`. The owner independently verified that checkpoint in CI. 
 | Recovery and continuity | Local clean restore followed by another review round, legacy archive checks, invalid relationships, 80% headroom warning and the unchanged 8 MiB cap. The separate queued worker restored 2,048 issues from 9,305,601 compressed bytes. The first worker attempt encountered an isolated Redis restart race. A fresh instance passed. |
 
 Local checks passed using the commands above. The main run passed 43 server cases, followed by two additional focused regressions. The dedicated worker passed separately. All 25 browser cases passed along with lint, build, demo isolation and the mocked rollout and rollback. Today on the six-issue fixture recorded 19.7 ms p50 and 44.5 ms p95 over 30 serial requests.
+
+## Milestone 2 · Teamwork and larger boards · 27 December 2026
+
+Continued on `development/trustworthy-handoff` from `206f7b2`. Master and PR #11 remain separate. No production data, deployment, paid service, participant contact or external invitations were involved. See the [teamwork guide](teamwork.md) for browser evidence, before/after query plans, the permission matrix, measured limits, test paths and the two-account demonstration. Use the [operations guide](operations.md#teamwork-storage-and-recovery) before changing any stored data.
+
+| Increment | Verified behavior |
+| --- | --- |
+| [Onboarding and access](https://github.com/Shubham-Padkonde/Devlog/commit/3d8cd795e4baaacf4c365da3a9fa698bea4648f3) | Empty and isolated fictional projects, title-only issue creation, Owner, Member and Viewer enforcement. Invitation acceptance, decline, expiry, revocation races, reassignment cleanup and review cancellation on access changes. |
+| [Discovery and discussion](https://github.com/Shubham-Padkonde/Devlog/commit/b407a6691f66f0bd93149ed414e511db5cba9e19) | Permission-scoped command search, typed filters, opaque saved-view URLs, personal and shared views, pins, comment paging, direct mentions and project mute. An isolated 1,200-comment migration preserved IDs, authors, dates, text and order. A second apply moved zero comments. |
+| [Recovery](https://github.com/Shubham-Padkonde/Devlog/commit/622e123f3f03283bdf69fa4415301a6c391e21ca) | Verified all nine collections and compatibility with v1 and v2. The reader rejects incomplete and inconsistent archives before creating a target. A restored copy expires pending invitations. Validate raw worker restores separately. |
+| [Board, planning and regression coverage](https://github.com/Shubham-Padkonde/Devlog/commit/4c9b737c7ff389ec3320da931a98063b6edcd02d) | Independent lane cursors and complete totals. Stable neighbors, bounded rebalancing and partially loaded drag protection. Previewed bulk changes with per-item conflicts and guarded undo. Reporting categories, workflow configuration, multiple labels, four issue types, parent and child links, dependencies, blocker time, Today and handoff sources. Includes rapid typing and private filter regressions. |
+
+The 10,000-issue API test visited every ID exactly once. Two browser users reordered work and reopened a shared high-priority view with 5,000 matches. All four populated lanes appeared immediately. A move to the top of Backlog went from 9,700 issue writes to one. Local p95 was 1,218.7 ms for a warm browser with nine simultaneous readers, 75.3 ms for indexed global DL search and 282.1 ms for ordinary moves under read load. The richer list substring filter was slower than baseline. Production latency and high-fan-out archival remain unmeasured.
+
+### Milestone 2 verification
+
+Used the same local Node 24, MongoDB, Redis, database tools and Chromium setup described under Milestone 1. All data was fictional. Commands start at `devlog/` after installing dependencies. Only the worker uses `TEST_BACKUP=1`.
+
+| Check | Local result |
+| --- | --- |
+| `npm --prefix client run lint`, `npm run build`, [demo asset check](../.github/workflows/ci.yml), `bash ops/test-release.sh` | Passed including mocked rollout and rollback. No service was deployed. |
+| `npm test` with disposable `TEST_REDIS_URL` | 69 passed. The only skipped test was the queued restore, run separately below. |
+| `TEST_BACKUP=1 node --test test/backup.test.js` from `server/` with separate Redis | 1 passed. Restored 2,048 issues from a 9,306,020-byte compressed archive and verified authenticated access, indexes, paging and subsequent creation. |
+| `npm --prefix server run e2e` | 39 passed. Includes both milestone exit scenarios, permission loss, multiple browser profiles, slow replies, conflicting edits, disconnected sockets, keyboard moves, narrow screens and saved links. |
+| [Keyboard and zoom fixes](https://github.com/Shubham-Padkonde/Devlog/commit/187720c3f61c85baa3a7591f84215a213a7eca93) | Local axe-core 4.14.1 smoke checks reported zero violations across the light board, bulk selection, dark board, workflow, search and drawer. Checked 360, 768 and 1440 px. The list and workflow fit at 200% CSS zoom, including a right-to-left workflow check. Full assistive technology and localization reviews remain open. |
+
+These 109 passing tests are local evidence. Check the branch’s GitHub Actions run separately. Staging, production, live backup destinations and the future five-team pilot were outside this run. Known limits include in-app invites for existing accounts only, exact totals that still require counting matches, and the [measured text-filter slowdown](teamwork.md#performance-rehearsal).
+
+**Next acceptance test for Milestone 3.** With an owner and a fictional Jira CSV, preview a mapping and its validation errors, then cancel. Assert that the database contains zero new projects, issues, invitations or notifications. Repeat as a Member and Viewer and verify that neither can begin the import.

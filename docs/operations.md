@@ -59,20 +59,20 @@ Never redirect both hosts at once. The older `DEVLOG_LEGACY_REDIRECT=1` setting 
 ## Migration and rollback
 
 1. Stop old writers. Take a verified snapshot and restore it in an isolated environment. Review existing project owners, membership, overdue assignments, missing versions, duplicate ranks and malformed or duplicate issue IDs. Check that normalized emails are unique. Review any missing status, order or priority values before cutover. Repair any project with a missing creator or a creator outside its members before enabling the new policy.
-2. Start one new API against the staging copy. Initialization builds indexes and verifies the unique issue number index. If the server reports a legacy version migration is required, rehearse on a fresh copy with `ALLOW_LEGACY_BACKFILL=1`. This sets missing project revisions and issue `__v` values to zero. Remove the flag and verify a normal restart. Repeat only with approval in a controlled maintenance window. Startup initializes the sequence from the largest DL suffix if absent. Existing issue numbers are retained. Existing equal ranks use the issue object ID as a stable tie-breaker until the lane is rewritten. Moving a card or deleting one renumbers affected lanes transactionally.
+2. Start one new API against the staging copy. Initialization builds indexes and verifies the unique issue number index. If the server reports a legacy version migration is required, rehearse on a fresh copy with `ALLOW_LEGACY_BACKFILL=1`. This sets missing project revisions and issue `__v` values to zero. Remove the flag and verify a normal restart. Repeat only with approval in a controlled maintenance window. Startup initializes the sequence from the largest DL suffix if absent. Existing issue numbers are retained. Equal ranks sort by issue object ID. The current board uses a rank between verified neighbors. Deleting a card leaves the other ranks alone.
 3. Existing global admin fields have no authority in this version. Owners manage only their own projects. Old session-storage tokens are ignored. Users sign in again. New passwords and successful legacy logins use Argon2id. Keep the bcrypt compatibility reader until accounts are migrated.
 4. Test a creator, member and outsider on staging. Verify cross-process events, login, logout, direct links and a real restore before scheduling the production cutover. Do not run the demo or test runner against customer data.
 5. Roll back to a compatible build that reads both hash formats and preserves the sequence and session policy. The old bcrypt-only release cannot read upgraded passwords. A return to the original schema requires a planned migration or snapshot restore with intervening writes reconciled. An image rollback does not revert database changes.
 
 ### Review and activity storage
 
-This release adds `activities` and `reviews` and two optional project fields. The service creates the collections and indexes on initialization. No existing account, issue key, project link, status or embedded comment needs rewriting. `historyStartedAt` is set on the first recorded change. Read positions in `seenBy` are private. Never reconstruct completed work from an old issue's last edit time.
+The handoff milestone added `activities` and `reviews` and two optional project fields. The service creates the collections and indexes on initialization. No existing account, issue key, project link, status or embedded comment needs rewriting. `historyStartedAt` is set on the first recorded change. Read positions in `seenBy` are private. Never reconstruct completed work from an old issue's last edit time.
 
 1. Before any future cutover, stop old writers, save a verified archive and rehearse with the new code on a disposable replica set. Run `node devlog/server/restore-snapshot.js --dry-run /private/path/backup.dlbk` with the backup key in the environment. It authenticates and decodes the input, checks collection counts and references, prints counts and writes nothing. A real isolated restore also exercises unique index creation and transactions.
-2. Follow [Recover a snapshot](#recover-a-snapshot) with a new empty target. Verify all seven collection counts, including the DL counter and retry receipts. Check the unique project/revision/sequence activity index and the partial unique open issue/reviewer index. Verify the restored users can sign in, read their own history and finish a new review. Keep all outbound workers disconnected until reconciliation. This build has no outbound invitation or handoff queue.
-3. The encrypted envelope remains compatible with the private daily copy job. The inner payload is version 2. Older five-collection archives restore with empty reviews and activity. Incomplete v2 archives are rejected. Preserve the matching recovery tool. An older restore command cannot load v2.
+2. Follow [Recover a snapshot](#recover-a-snapshot) with a new empty target. Verify all nine collection counts, including the DL counter and retry receipts. Check the unique project/revision/sequence activity index and the partial unique open issue/reviewer index. Verify the restored users can sign in, read their own history and finish a new review. Keep all outbound workers disconnected until reconciliation. This build has no outbound invitation or handoff queue.
+3. The encrypted envelope remains compatible with the private daily copy job. The inner payload is now version 3. Use this branch’s restore tool for all three generations. See [teamwork recovery](#teamwork-storage-and-recovery).
 4. Watch `bytes` and `remainingBytes` on verified checkpoint records and log events. Investigate the 80% warning before 8 MiB. A size or relationship failure leaves the previous checkpoint intact. Retain the most recent successful CLI receipt with `recoveredAt` and counts in protected recovery-host logs. A capture timestamp is insufficient evidence of recovery. Use a paused-write dump rehearsal or managed point-in-time backup before increasing capacity. Bulk import is unavailable in this release.
-5. For rollback, stop writers and capture a final v2 recovery point. Prefer a compatible release that understands reviews and activity. An old writer cannot maintain history or clean up these records, and its backup code would omit them. Keep the old release isolated or read-only until the data is reconciled. Never replace a live database with an older snapshot or drop the new collections to roll back a UI change.
+5. For rollback, stop writers and capture a final v3 recovery point. Prefer a compatible release that understands reviews and activity. An old writer cannot maintain history or clean up these records, and its backup code would omit them. Keep the old release isolated or read-only until the data is reconciled. Never replace a live database with an older snapshot or drop the new collections to roll back a UI change.
 
 ## Web replicas and monitoring
 
@@ -90,11 +90,11 @@ Scrape /metrics on every web pod using the bearer token. Load `ops/prometheus.ru
 
 For the single Render process, set `DEVLOG_BACKUP_KEY` in the primary service only. Generate it once with a secure random generator, for example `openssl rand -hex 32` in a private terminal. Never reuse JWT secrets. Keep an independent secure copy before changing the service. Changing the key without migrating the existing snapshots makes new attempts fail authentication.
 
-With this key enabled, the web process reads the seven application collections in one snapshot transaction. It compresses the BSON, encrypts it using AES-256-GCM with a fresh nonce, then authenticates the stored copy by reading it back. There is no public download endpoint. The application login needs access to the active database and the corresponding database with the `_backups` suffix. Restrict Atlas network access to the service's verified outbound ranges and any separately authorized operators.
+With this key enabled, the web process reads the nine application collections in one snapshot transaction. It compresses the BSON, encrypts it using AES-256-GCM with a fresh nonce, then authenticates the stored copy by reading it back. There is no public download endpoint. The application login needs access to the active database and the corresponding database with the `_backups` suffix. Restrict Atlas network access to the service's verified outbound ranges and any separately authorized operators.
 
 For `devlog_workspace`, check `devlog_workspace_backups.snapshots` and the Render log entry `DevLog snapshot verified`. The first successful capture each UTC day is retained for the last 14 captured days. A separate `latest` checkpoint refreshes at startup and within the next one-minute polling cycle after successful writes. A sleeping Render instance catches up when it wakes. Failures are logged and retried. Watch for `DevLog snapshot failed` and stale timestamps. A cluster outage affects both databases. Keep encrypted copies outside the cluster for disaster recovery.
 
-The small-workspace format is capped at 8 MiB of serialized BSON to bound memory and fit one MongoDB document after encoding. Switch to managed backups or the worker below before reaching this limit. A size failure preserves the previous snapshots. These archives include accounts and credentials, membership, issues and comments, sequences, idempotency receipts, reviews and activity. They exclude service configuration and secrets.
+The small-workspace format is capped at 8 MiB of serialized BSON to bound memory and fit one MongoDB document after encoding. Switch to managed backups or the worker below before reaching this limit. A size failure preserves the previous snapshots. These archives include accounts and credentials, membership, issues and comments, sequences, idempotency receipts, reviews, activity, external discussions and saved views. They exclude service configuration and secrets.
 
 ### Daily copy to a private GitHub repository
 
@@ -138,3 +138,36 @@ Use `DEVLOG_TEMPORARY=1` only in a separate service without database or signing 
 Release the API and UI together. Existing issue links and acknowledgement positions still work. No offline migration is needed. Before the first write, an issue without a content counter uses its existing write token as the baseline. Clients must continue sending the current write token for every conditional save or review. The separate counter controls only what a review applies to. A 409 on a continuation requires a fresh first page. Replaying the last page from a different snapshot can skip or repeat work.
 
 Capture and verify a pre-upgrade checkpoint. Preserve all writes and freeze changes before a rollback. Older servers do not maintain content counters and can leave them stale. After accepting new work, use a forward fix or a version-aware restore into a new database with reconciliation before switching traffic.
+
+### Teamwork storage and recovery
+
+Rehearse these steps only against an isolated copy with a named database. Keep production release, real imports and external notifications separate from this rehearsal. The new in-app invitation flow has no outbound email worker.
+
+1. Pause writers before a migration. Verify a recovery point and its age using the procedure above. For large data use the paused-write archive worker or an approved consistent backup. The small archive still warns at 80% and stops at 8 MiB. Never try an import with unknown recovery headroom.
+2. Restore into a new isolated target. The current reader accepts the original five collections and version 2 with activities and reviews. Absent new collections start empty. Version 3 requires all nine collections, including `comments` and `savedviews`. The restore checks counts, memberships, graph edges, workflow categories, history references and thread positions before copying. A restored invitation expires no later than restore time to prevent an older checkpoint reviving revoked access. Owners must reconcile membership before issuing fresh invitations.
+3. A raw `mongorestore` bypasses the small archive reader. Keep the recovered instance offline. Review the membership and Viewer lists against an authorized access record. On the **isolated restore target only**, expire all pending invitations before reopening access. After verifying the database name, run the following in mongosh on the isolated copy. Keep the source archive immutable. Confirm the final count is zero and an outstanding invitation cannot be accepted.
+
+   ```js
+   const restoredAt = new Date()
+   db.projects.updateMany(
+     { "invitations.expiresAt": { $gt: restoredAt } },
+     { $set: { "invitations.$[pending].expiresAt": restoredAt } },
+     { arrayFilters: [{ "pending.expiresAt": { $gt: restoredAt } }] }
+   )
+   db.projects.countDocuments({ "invitations.expiresAt": { $gt: restoredAt } })
+   ```
+
+4. Initialize the new server against the copy so Mongoose creates the additive indexes. Keep the existing unique DL index, IDs, sequence and revision counters. Check the new issue index on project, status, order and ID, the unique comment position per issue and the saved-view owner/name index. Existing members keep their access, old boards keep the four original statuses, a single label remains readable, and old issues display as Task. No mandatory user, project or issue rewrite.
+5. For legacy threads above 20 comments, set `DISCUSSION_MIGRATION_URI` explicitly to that isolated database. From the repository root, run the following with writers paused.
+
+```sh
+npm --prefix devlog/server run migrate:discussions -- --dry-run
+npm --prefix devlog/server run migrate:discussions -- --apply
+npm --prefix devlog/server run migrate:discussions -- --dry-run
+```
+
+Each thread moves in a transaction. The migration compares IDs, positions, authors, exact text and dates before committing. Check that the final plan is zero and reconcile thread and comment counts. Repeating the apply step skips migrated threads. Small discussions stay inline until they cross the threshold or contain an explicit mention. Verify login, role changes, old issue links, paging, mentions, the review round trip, blockers and the next DL number after a restart.
+
+Release the UI and API together. An earlier client can still use the numeric move endpoint with a current revision. Refresh older clients before enabling custom columns. The old immediate-add endpoint rejects writes. Existing project and issue addresses remain valid. A private view URL has no meaning to a different account.
+
+**Rollback.** Stop writers, preserve a fresh verified checkpoint, retain the current reader and reconcile all intervening writes. Prefer a forward fix. An older build cannot safely enforce Viewer access, reconstruct external discussion threads, interpret new statuses or include all nine collections in backups. Keep it isolated and read-only until an approved reverse migration or clean restore passes the same checks. Never discard new collections or overwrite the running database to revert a build.
