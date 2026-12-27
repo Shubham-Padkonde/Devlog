@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   Columns3,
+  CalendarRange,
   List,
   ArrowUpDown,
   UserPlus,
@@ -366,6 +367,15 @@ export default function Board({ mine = false }) {
         <div className="board-settings">
           <SavedViews settings={settings} />
           <div className="board-actions">
+            {project.planning || user._id === project.createdBy ? (
+              <Link className="btn" to={'/projects/' + project._id + '/planning'}>
+                <CalendarRange size={15} />Planning
+              </Link>
+            ) : (
+              <Link className="btn" to={'/projects/' + project._id + '/planning?tab=releases'}>
+                Releases
+              </Link>
+            )}
             {canEdit(project, user) && !selected && (
               <button className="btn" onClick={() => choose({ scope, cards: [] })}>
                 Select issues

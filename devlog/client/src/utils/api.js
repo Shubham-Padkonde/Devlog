@@ -122,7 +122,10 @@ export function synchronized() {
         projects.every((p) => data.revisions[p._id] === p.revision)
       );
     }
-    if (queryKey[0] === 'detail' || queryKey[0] === 'handoff')
+    // A single planning, report or release snapshot shares the board's
+    // invalidation scope but does not have infinite-query pages.
+    if (queryKey[0] === 'detail' || queryKey[0] === 'handoff' ||
+      (queryKey[0] === 'issues' && data.projectRevision != null))
       return data.projectRevision === revisions.get(data.project);
     if (queryKey[0] === 'issues') {
       const loaded = data.pages[0]?.revisions;

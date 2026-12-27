@@ -1,0 +1,305 @@
+.planning-nav, .sprint-title, .sprint-heading, .sprint-dates, .sprint-actions,
+.sprint-load > div, .sprint-warning, .plan-controls, .plan-column > header,
+.plan-column h3, .plan-row, .plan-details > div, .plan-pagination,
+.sprint-form .plan-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.planning-nav {
+  gap: 4px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 22px;
+  padding-bottom: 10px;
+}
+.planning-nav a {
+  gap: 6px;
+  height: 34px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.planning-nav a[aria-current], .plan-switch [aria-pressed=true], .plan-row.picked,
+.plan-estimate:hover, .plan-list.over {
+  color: var(--active);
+  background: var(--tint);
+}
+.sprint-title {
+  flex-wrap: wrap;
+  margin-bottom: 17px;
+}
+.sprint-title h1 {
+  margin-right: auto;
+  letter-spacing: -.03em;
+}
+.sprint-welcome, .sprint-banner, .plan-column {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+.sprint-welcome {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  padding: 52px 20px;
+  gap: 16px;
+}
+.sprint-welcome p {
+  max-width: 56ch;
+}
+.sprint-welcome svg, .sprint-welcome a, .plan-all, .plan-link:hover, .sprint-main summary {
+  color: var(--active);
+}
+.sprint-welcome a, .plan-all, .sprint-main summary {
+  font-weight: 550;
+  font-size: 13px;
+  cursor: pointer;
+}
+.sprint-banner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, .68fr) auto;
+  align-items: center;
+  gap: 24px;
+  padding: 20px;
+}
+.sprint-main, .sprint-load {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+.sprint-heading select {
+  font-family: var(--title);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  padding: 4px 6px;
+  text-overflow: ellipsis;
+}
+.sprint-stage {
+  border-radius: 6px;
+  background: var(--soft);
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sub);
+}
+.sprint-stage.running {
+  color: var(--active);
+  background: var(--tint);
+}
+.sprint-main details p {
+  margin-top: 6px;
+  white-space: pre-wrap;
+}
+.sprint-load, .sprint-dates {
+  font-size: 13px;
+  color: var(--sub);
+}
+.sprint-load > div {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.sprint-load strong:first-child {
+  color: var(--ink);
+}
+.sprint-load progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--primary);
+}
+.sprint-warning {
+  color: var(--danger);
+}
+.sprint-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  max-width: 290px;
+}
+.sprint-actions small {
+  flex-basis: 100%;
+  text-align: end;
+}
+.sprint-actions:empty {
+  display: none;
+}
+.sprint-form .plan-check input[type=checkbox], .plan-row input[type=checkbox] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+  flex: none;
+  cursor: pointer;
+}
+.sprint-form input[type=date] {
+  min-width: 0;
+}
+.plan-controls {
+  margin-block: 18px 12px;
+  flex-wrap: wrap;
+}
+.plan-controls small {
+  margin-inline-start: auto;
+}
+.plan-switch {
+  display: none;
+}
+.plan-lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.plan-lists:has(> :nth-child(2)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.plan-column {
+  padding-bottom: 6px;
+}
+.plan-column > header {
+  padding: 10px 16px;
+  min-height: 56px;
+  flex-wrap: wrap;
+}
+.plan-column h2 {
+  font-size: 17px;
+  letter-spacing: -.02em;
+}
+.plan-column h3 {
+  background: var(--soft);
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.plan-column .count {
+  margin-right: auto;
+}
+.plan-column .empty {
+  margin: 0;
+}
+.plan-column .empty p {
+  max-width: 36ch;
+}
+.plan-pagination {
+  justify-content: center;
+  color: var(--sub);
+  font-size: 13px;
+  padding-bottom: 4px;
+}
+.plan-list {
+  min-height: 70px;
+}
+.plan-row {
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: 12px 16px 12px 8px;
+  gap: 10px;
+}
+.plan-row.moving {
+  box-shadow: var(--lift);
+  border-radius: 10px;
+}
+.plan-grip {
+  color: var(--muted);
+  cursor: grab;
+  display: inline-flex;
+  padding: 10px 3px;
+  border-radius: 4px;
+}
+.plan-grip:hover {
+  color: var(--active);
+}
+.plan-details {
+  flex: 1;
+  min-width: 0;
+}
+.plan-details > div {
+  color: var(--sub);
+  font-size: 12px;
+  margin-top: 4px;
+  gap: 4px 11px;
+  flex-wrap: wrap;
+}
+.plan-details span, .plan-link, .plan-estimate {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  min-width: 0;
+}
+.plan-details .status {
+  font-size: 12px;
+  gap: 4px;
+}
+.plan-details .status svg {
+  width: 14px;
+  height: 14px;
+}
+.plan-link {
+  font-weight: 550;
+  line-height: 1.4;
+  text-align: start;
+  color: var(--ink);
+}
+.plan-estimate {
+  background: var(--soft);
+  color: var(--sub);
+  font-size: 12px;
+  padding: 7px 9px;
+  min-height: 32px;
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+  max-width: 33%;
+}
+.plan-estimate.blank {
+  border: 1px dashed var(--border);
+  background: var(--surface);
+}
+.plan-estimate.blank:hover {
+  border-color: var(--active);
+}
+@container (max-width: 1030px) {
+  .sprint-banner {
+    grid-template-columns: minmax(0, 1fr) minmax(220px, .8fr);
+    gap: 16px;
+  }
+  .sprint-actions {
+    grid-column: 1/-1;
+    max-width: none;
+  }
+  .sprint-actions small {
+    flex-basis: auto;
+  }
+}
+@container (max-width: 900px) {
+  .plan-switch {
+    display: flex;
+    gap: 6px;
+    margin-block: 14px;
+  }
+  .plan-switch .btn {
+    flex: 1;
+  }
+  .plan-lists:has(> :nth-child(2)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .showing-backlog > :last-child, .showing-sprint > :first-child { display: none; }
+  .plan-controls small { margin-inline-start: 0; }
+}
+@container (max-width: 610px) {
+  .planning-nav { gap: 0; margin-bottom: 14px; }
+  .planning-nav a { padding-inline: 8px; }
+  .sprint-title h1 { flex-basis: 100%; margin-bottom: 4px; }
+  .sprint-banner { grid-template-columns: minmax(0, 1fr); padding: 15px; }
+  .sprint-actions { justify-content: start; }
+  .sprint-actions .btn { padding-inline: 9px; }
+  .plan-controls .search { flex: 1; min-width: 108px; }
+  .plan-controls .btn { padding-inline: 9px; }
+  .plan-row { padding: 11px 10px 11px 4px; gap: 7px; }
+  .plan-row:not(:has(.plan-grip)) { padding-inline-start: 10px; }
+  .plan-estimate { padding: 5px; }
+  .plan-column > header { padding-inline: 12px; }
+  .plan-column .btn { padding-inline: 9px; }
+}
+@media (max-width: 405px) {
+  .sprint-form .field-grid { grid-template-columns: minmax(0, 1fr); }
+}

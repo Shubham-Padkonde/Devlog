@@ -39,7 +39,7 @@ const routes = [
 
 export default function Shell({ user, toggle, dark }) {
   const { pathname } = useLocation();
-  const projectId = useMatch('/projects/:id/board')?.params.id;
+  const projectId = useMatch('/projects/:id/:section')?.params.id;
   const go = useNavigate();
   const [dialog, open] = useState(null);
   const [menu, setMenu] = useState(false);

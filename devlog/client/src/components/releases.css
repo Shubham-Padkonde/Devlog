@@ -1,0 +1,164 @@
+.release-view {
+  display: grid;
+  gap: 17px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.release-line, .release-name, .release-byline, .release-byline span:last-child, .release-late, .release-select label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.release-line, .release-byline {
+  flex-wrap: wrap;
+}
+.release-line {
+  justify-content: space-between;
+}
+.release-overview, .release-scope {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: 20px;
+}
+.release-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 32%);
+  align-items: center;
+  gap: 12px 24px;
+}
+.release-name select {
+  font-weight: 620;
+  font-size: 16px;
+}
+.release-progress, .release-find, .release-notes {
+  display: grid;
+  gap: 9px;
+}
+.release-overview p, .release-byline {
+  grid-column: 1 / -1;
+}
+.release-overview p {
+  white-space: pre-wrap;
+}
+.release-byline, .release-progress, .release-select, .release-pager, .release-find p, .release-notes p {
+  font-size: 13px;
+  color: var(--sub);
+}
+.release-byline span:last-child {
+  margin-left: 10px;
+}
+.release-progress progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--primary);
+}
+.release-late, .release-items p strong, .release-scope [role=alert] {
+  color: var(--danger);
+}
+.release-options {
+  justify-content: flex-start;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.release-options button:not(.btn) {
+  padding: 9px 12px;
+  font-weight: 560;
+  font-size: 13px;
+  border-radius: 8px;
+  color: var(--sub);
+}
+.release-options button:not(.btn):hover {
+  background: var(--soft);
+}
+.release-options button[aria-pressed=true] {
+  background: var(--tint);
+  color: var(--active);
+}
+.release-options .btn {
+  margin-left: auto;
+}
+.release-find, .release-notes, .release-pager {
+  padding-top: 16px;
+}
+.release-select {
+  margin: 12px 0 4px;
+}
+.release-select label {
+  cursor: pointer;
+}
+.release-view input[type=checkbox] {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.release-items, .release-notes ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.release-items li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.release-items li, .release-notes li {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.release-items li > div {
+  flex: 1;
+  min-width: 0;
+}
+.release-items li > div > a {
+  font-weight: 550;
+}
+.release-items a span {
+  font: 500 12px Mono, monospace;
+  margin-right: 10px;
+  color: var(--muted);
+}
+.release-items p {
+  margin-top: 4px;
+  font-size: 13px;
+}
+.release-items p a, .release-items a:hover, .release-notes a {
+  color: var(--active);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.release-items .status {
+  white-space: normal;
+  max-width: 25%;
+}
+.release-view button:disabled {
+  cursor: default;
+}
+@media (max-width: 760px) {
+  .release-overview, .release-scope {
+    padding: 13px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .release-byline span:last-child, .release-options .btn {
+    margin-left: 0;
+  }
+  .release-items li {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .release-items li > div {
+    flex-basis: calc(100% - 30px);
+  }
+  .release-items .status {
+    max-width: 70%;
+  }
+  .release-options button:not(.btn) {
+    padding: 8px;
+  }
+  .release-pager {
+    justify-content: center;
+  }
+}

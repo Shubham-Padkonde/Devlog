@@ -9,6 +9,7 @@ import { Skeleton, Failure } from './components/Kit';
 const Imports = lazy(() => import('./pages/Imports'));
 const Today = lazy(() => import('./pages/Today'));
 const Board = lazy(() => import('./pages/Board'));
+const Planning = lazy(() => import('./pages/Planning'));
 import Projects from './pages/Projects';
 import Team from './pages/Team';
 
@@ -43,6 +44,7 @@ export default function App() {
           <Routes>
             <Route element={<Shell key={user._id} user={user} toggle={toggle} dark={dark} />}>
               <Route path="/projects/:id/board" element={<Board />} />
+              <Route path="/projects/:id/planning" element={<Planning />} />
               <Route path="/imports" element={<Imports />} />
               <Route path="/today" element={<Today />} />
               <Route path="/my-issues" element={<Board mine />} />
