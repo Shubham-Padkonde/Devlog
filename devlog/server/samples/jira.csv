@@ -1,0 +1,10 @@
+Issue key,Issue id,Summary,Description,Issue Type,Status,Priority,Labels,Labels,Assignee,Reporter,Parent,Is blocked by,Created,Due date,Comment,Comment,Attachment,Security level
+ORBIT-1,10001,Release the fictional Orbit catalog,A small launch to rehearse with the team.,Epic,In Progress,High,catalog,launch,Priya,Alex,,,2026-01-09,2026-01-30,09/Jan/26 10:15 AM;Alex;Ready for planning.,,,
+ORBIT-2,10002,Translate the catalog,"Add “नमस्ते” and “Olá”.
+Check commas, quotes and line breaks.",Story,In Review,Medium,catalog,i18n,Alex,Priya,10001,,10/Jan/26 2:30 PM,2026-01-26,2026-01-12T08:15:00Z;Priya;Check the page title.,12/Jan/26 4:30 PM;Alex;Checked on mobile.,,
+ORBIT-3,10003,Check keyboard navigation,Test focus in the search box.,Task,To Do,High,accessibility,catalog,Priya,Alex,ORBIT-1,ORBIT-2,2026-01-12,,,,,
+ORBIT-4,10004,Fix narrow screens,Keep the price and shipping options visible.,Bug,Done,Highest,mobile,,Alex,Priya,10001,,2026-01-13T09:20:00+05:30,,,,,
+ORBIT-5,10005,Review the launch illustration,The attachment is not transferred.,Task,To Do,Low,design,,,Alex,ORBIT-1,,2026-01-15,,,,https://files.example.test/orbit.png,
+ORBIT-6,10006,Check a missing reference,The referenced dependency is outside this sample.,Task,To Do,Low,catalog,,,Priya,10001,ORBIT-40,2026-01-14,,,,,
+ORBIT-7,10007,Restricted fictional row,This sample is intentionally excluded.,Task,To Do,Medium,,,,,,,2026-01-15,,,,,Internal team
+ORBIT-8,10008,,A missing summary needs correction before importing.,Task,To Do,Low,,,,,,,2026-01-16,,,,,
