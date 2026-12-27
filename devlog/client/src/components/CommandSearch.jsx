@@ -41,7 +41,8 @@ function Palette({ recent, close }) {
     ...(data?.projects || []).filter((key) => byId.has(key)).map((key) =>
       ['Project', byId.get(key).name, pathFor(byId.get(key))]),
     ...(data?.issues || []).filter((i) => byId.has(i.project)).map((i) => [
-      i.issueId + ' · ' + byId.get(i.project).name, i.title, () => openIssue(i),
+      [i.issueId, i.originalKey && 'Imported ' + i.originalKey, byId.get(i.project).name].filter(Boolean).join(' · '),
+      i.title, () => openIssue(i),
     ]),
     ...actions.map(([label, run]) => ['Command', label, run]),
   ];

@@ -19,12 +19,21 @@ router.post('/search', async (req, res) => {
       .session(session).lean();
     const filter = { project: { $in: projects.map((p) => p._id) } };
     const fields = 'issueId originalKey title project';
-    // The unique DL index avoids scanning a workspace for a pasted ticket ID.
+    // The native DL namespace can overlap with imported keys. Check the two
+    // indexes separately, always keeping the native issue at the top.
     const key = /^DL-([0-9]{1,16})$/i.exec(q);
     if (key) {
       const issueId = 'DL-' + key[1].padStart(3, '0');
-      const issue = await Issue.findOne({ ...filter, issueId }).select(fields).session(session).lean();
-      if (issue) return { projects: [], issues: [issue] };
+      const issue = await Issue.findOne({ ...filter, issueId }).hint({ issueId: 1 })
+        .select(fields).session(session).lean();
+      if (issue) {
+        const aliases = await Issue.find({
+          ...filter,
+          originalKey: { $in: [q.toUpperCase(), issueId] },
+          _id: { $ne: issue._id },
+        }).hint({ project: 1, originalKey: 1 }).select(fields).limit(11).session(session).lean();
+        return { projects: [], issues: [issue, ...aliases] };
+      }
     }
     const pattern = new RegExp(escape(q), 'i');
     const matching = projects.filter((p) => pattern.test(p.name));

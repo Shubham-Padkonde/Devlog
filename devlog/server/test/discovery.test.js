@@ -164,3 +164,76 @@ test('owner workflow changes preserve identity and atomically remap cards and pr
   assert.equal(events[1].status, qa.id);
   assert.equal(events[1].category, 'review');
 });
+
+test('My issues filters, counts, manual ordering and paging use reporting categories across projects', async () => {
+  const custom = 's-' + new mongoose.Types.ObjectId();
+  const oldLink = 's-' + new mongoose.Types.ObjectId();
+  const makeProject = (name, category) => Project.create({
+    name, createdBy: viewer.id, members: [viewer.id, alex.id],
+    workflow: [
+      { id: 'review', name: name + ' review', category: 'review' },
+      { id: custom, name: name + ' approval', category },
+      ...(category === 'done' ? [{ id: oldLink, name: 'Draft', category: 'backlog' }] : []),
+    ],
+  });
+  const a = await makeProject('Finance', 'done');
+  const b = await makeProject('Platform', 'review');
+  const create = (project, n, status, category, who = viewer.id) => Issue.create({
+    project: project.id, reporter: viewer.id, assignee: who, title: 'Audit ' + n,
+    issueId: 'DL-' + n, status, category,
+  });
+  const shipped = await create(a, 110, custom, 'done');
+  const approval = await create(b, 111, custom, 'review');
+  const legacy = await create(a, 112, 'review'); // Before the category field existed.
+  const draft = await create(a, 113, oldLink, 'backlog');
+  await create(b, 114, 'review', 'review', alex.id);
+  const mine = (params) => viewer.api.post('/api/issues/query/mine').send(params);
+  const manual = (await mine({ sort: 'manual' }).expect(200)).body;
+  assert.deepEqual(manual.counts, { backlog: 1, review: 2, done: 1 });
+  assert.deepEqual(manual.items.map((i) => i._id), [draft.id, approval.id, legacy.id, shipped.id]);
+  const page = { status: 'review', limit: 1, sort: 'manual', q: 'audit' };
+  const first = (await mine(page).expect(200)).body;
+  assert.deepEqual(first.counts, { review: 2 });
+  assert.equal(first.items[0]._id, approval.id);
+  assert.ok(first.next);
+  const second = (await mine({ ...page, cursor: first.next }).expect(200)).body;
+  assert.equal(second.items[0]._id, legacy.id);
+  assert.equal(second.next, null);
+  await mine({ ...page, status: 'done', cursor: first.next }).expect(409);
+  await mine({ status: custom }).expect(400, /Ambiguous column/);
+  assert.equal((await mine({ status: oldLink }).expect(200)).body.items[0]._id, draft.id);
+  const lane = (await viewer.api.get('/api/issues').query({ projectId: b.id, status: custom }).expect(200)).body;
+  assert.deepEqual(lane.counts, { [custom]: 1 });
+  assert.equal(lane.items[0]._id, approval.id);
+});
+
+test('indexed DL lookup includes imported aliases without hiding literal substring matches in lists', async () => {
+  const project = await Project.create({ name: 'Lookup', createdBy: priya.id, members: [priya.id] });
+  const other = await Project.create({ name: 'Partners', createdBy: priya.id, members: [priya.id] });
+  const hidden = await Project.create({ name: 'Restricted', createdBy: outsider.id, members: [outsider.id] });
+  const make = (n, changes = {}, board = project) => Issue.create({
+    title: 'Issue ' + n, project: board.id, reporter: board.createdBy, issueId: 'DL-' + n, ...changes,
+  });
+  const native = await make(123);
+  const alias = await make(124, { originalKey: 'DL-123' });
+  const second = await make(125, { originalKey: 'DL-123' }, other);
+  const privateAlias = await make(126, { originalKey: 'DL-123' }, hidden);
+  await make(127, { title: 'Rename dl-123 [v2]' });
+  await make(128, { labels: ['Frontend', 'DL-123 details'] });
+  await make(129, { label: 'DL-123 tasks' });
+  await make(130, { originalKey: 'OLD-DL-123' });
+  await make(1234);
+  const exact = (actor) => actor.api.post('/api/search').send({ q: 'dl-123' }).expect(200);
+  const { issues } = (await exact(priya)).body;
+  assert.equal(issues[0]._id, native.id);
+  assert.deepEqual(issues.slice(1).map((i) => i._id).sort(), [alias.id, second.id].sort());
+  assert.deepEqual((await exact(outsider)).body.issues.map((i) => i._id), [privateAlias.id]);
+  const list = async (q) => (await priya.api.post('/api/issues/query')
+    .send({ q, projectId: project.id }).expect(200)).body;
+  const matches = await list('Dl-123');
+  assert.deepEqual(matches.counts, { backlog: 7 });
+  assert.deepEqual(matches.items.map((i) => i.issueId), [
+    'DL-123', 'DL-124', 'DL-127', 'DL-128', 'DL-129', 'DL-130', 'DL-1234',
+  ]);
+  assert.deepEqual((await list('[v2]')).items.map((i) => i.issueId), ['DL-127']);
+});

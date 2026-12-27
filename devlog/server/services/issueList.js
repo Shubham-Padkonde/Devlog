@@ -42,9 +42,21 @@ async function buildFilter(params, projects, user, session, mine = false) {
   const resolve = (value) => value === 'me' ? user._id : new mongoose.Types.ObjectId(value);
   if (mine) filter.assignee = user._id;
   else if (params.assignee) filter.assignee = params.assignee === 'none' ? null : resolve(params.assignee);
-  if (params.status && !projects.some((p) => workflow(p).includes(params.status)) &&
-      !defaults.includes(params.status)) fail(400, 'Unknown status.');
-  for (const key of ['priority', 'status', 'due']) if (params[key]) filter[key] = params[key];
+  for (const key of ['priority', 'due']) if (params[key]) filter[key] = params[key];
+  if (params.status) {
+    // Across projects, the same reporting category can have many differently
+    // named columns. Preserve exact project and legacy custom-column links.
+    if (mine && defaults.includes(params.status)) {
+      filter.$expr = { $eq: [projection.category, params.status] };
+    } else {
+      if (!defaults.includes(params.status)) {
+        const matching = projects.filter((p) => workflow(p).includes(params.status));
+        if (!matching.length) fail(400, 'Unknown status.');
+        if (matching.length > 1) fail(400, 'Ambiguous column. Choose a status category instead.');
+      }
+      filter.status = params.status;
+    }
+  }
 
   const conditions = [];
   if (params.type) conditions.push(params.type === 'Task'
@@ -84,7 +96,7 @@ const cursor = z.strictObject({
 });
 
 // Normalize into (rank, position, _id). Only manual order needs a column position.
-function sortFields(sort, statuses = defaults) {
+function sortFields(sort, statuses = defaults, group = '$status') {
   switch (sort) {
     case 'priority':
       return { rank: { $indexOfArray: [[...priorities].reverse(), '$priority'] } };
@@ -93,7 +105,7 @@ function sortFields(sort, statuses = defaults) {
     case 'new':
       return { rank: { $multiply: [-1, { $toLong: { $ifNull: ['$createdAt', { $toDate: '$_id' }] } }] } };
     default:
-      return { rank: { $indexOfArray: [statuses, '$status'] }, position: { $ifNull: ['$order', 0] } };
+      return { rank: { $indexOfArray: [statuses, group] }, position: { $ifNull: ['$order', 0] } };
   }
 }
 
@@ -136,14 +148,16 @@ module.exports = async function list(req, res, mine) {
         .digest('base64url');
       const filter = await buildFilter(params, projects, user, session, mine);
       const newest = sort === 'new';
-      const [result] = await Issue.aggregate([
+      const group = mine ? '$category' : '$status';
+      const rank = sortFields(sort, mine ? defaults : workflow(projects[0]), group);
+      const results = Issue.aggregate([
         { $match: filter },
         { $project: projection },
         {
           $facet: {
-            counts: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
+            counts: [{ $group: { _id: group, count: { $sum: 1 } } }],
             items: [
-              { $set: { position: 0, ...sortFields(sort, mine ? defaults : workflow(projects[0])) } },
+              { $set: { position: 0, ...rank } },
               ...after(value, snapshot, newest),
               { $sort: { rank: 1, position: 1, _id: newest ? -1 : 1 } },
               { $limit: limit + 1 },
@@ -151,6 +165,13 @@ module.exports = async function list(req, res, mine) {
           },
         },
       ]).session(session);
+      // Unanchored substrings must inspect the project. Avoid trials of every
+      // project index for a rare match, including the multikey dependency index.
+      // Let MongoDB plan normally when a more selective index can help.
+      if (params.q && !mine && !params.status && !params.reviewer && !params.assignee && !params.blocked) {
+        results.hint({ project: 1, _id: -1 });
+      }
+      const [result] = await results;
       const { items } = result;
       const counts = Object.fromEntries(result.counts.map((c) => [c._id, c.count]));
       let next = null;

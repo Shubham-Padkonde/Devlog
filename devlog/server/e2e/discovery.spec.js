@@ -125,3 +125,51 @@ test('rapid typing and long private labels stay on the current board across pale
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(urls.some((address) => /confidential/i.test(address))).toBe(false);
 });
+
+test('My issues offers common categories while project filters and pasted keys stay specific', async ({ team }) => {
+  const { page, user } = team.owner;
+  const second = await post(page, 'projects', { name: 'Platform' });
+  const issues = [];
+  for (const [p, name] of [[team.project, 'Legal checks'], [second, 'Code checks']]) {
+    const path = url + '/api/projects/' + p._id;
+    const current = await (await page.request.get(path, { headers })).json();
+    const workflow = columns(current).map((lane) => lane.id === 'review' ? { ...lane, name } : lane);
+    workflow.push({ name: 'Sign-off', category: 'review' });
+    const settings = await page.request.put(path + '/workflow', {
+      headers, data: { workflow, expectedRevision: current.revision },
+    });
+    expect(settings.ok()).toBeTruthy();
+    const status = p === second ? (await settings.json()).workflow.at(-1).id : 'review';
+    issues.push(await post(page, 'issues', { projectId: p._id, title: name, status, assignee: user._id }));
+  }
+  await post(page, 'issues', { projectId: second._id, title: 'Other work', assignee: user._id });
+  await require('mongoose').model('Issue').updateOne({ _id: issues[1]._id }, {
+    $set: { originalKey: issues[0].issueId },
+  });
+  await page.goto(url + '/my-issues');
+  await live(page);
+  await expect(page.locator('.row')).toHaveCount(3);
+  await button(page, 'Filter issues').click();
+  const filter = page.getByRole('combobox', { name: 'Status category' });
+  await expect(filter.locator('option')).toHaveText(['All statuses', 'Backlog', 'In progress', 'In review', 'Done']);
+  await filter.selectOption('review');
+  await button(page, 'Done').click();
+  await expect(page.locator('.row')).toHaveCount(2);
+  await page.reload();
+  await live(page);
+  for (const title of ['Legal checks', 'Code checks']) {
+    await expect(page.locator('.row').filter({ hasText: title })).toHaveCount(1);
+  }
+  await button(page, 'Search and commands').click();
+  const palette = page.getByRole('dialog', { name: 'Search and commands' });
+  await field(palette, 'Search all projects').fill(issues[0].issueId);
+  await expect(palette.getByRole('option')).toHaveCount(2);
+  await expect(palette.getByRole('option').first()).toContainText('Legal checks');
+  await expect(palette.getByRole('option').last()).toContainText('Imported ' + issues[0].issueId);
+  await palette.getByRole('option').first().click();
+  await expect(page.getByRole('dialog')).toContainText('Legal checks');
+  await button(page, 'Close').click();
+  await button(page, 'Filter issues').click();
+  const projectFilter = page.getByRole('combobox', { name: 'Status', exact: true });
+  await expect(projectFilter.locator('option')).toContainText(['Legal checks', 'Sign-off']);
+});

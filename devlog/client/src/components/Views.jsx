@@ -3,7 +3,7 @@ import { Bookmark, Check, Pin, PinOff, SlidersHorizontal, Trash2, Copy } from 'l
 import { toast } from 'react-hot-toast';
 import { useWorkspace } from '../hooks/data';
 import { message, requestKey } from '../utils/api';
-import { priorities, pathFor, canEdit } from '../utils/config';
+import { priorities, statuses, pathFor, canEdit } from '../utils/config';
 import { columns, labelsOf } from '../utils/workflow';
 import { Popover, Modal } from './Kit';
 import './views.css';
@@ -24,7 +24,13 @@ export function Filters({ filters, set, mine }) {
   const { project, projects } = useWorkspace();
   const options = mine ? projects : [project];
   const names = [...new Map(options.flatMap((p) => p.members.map((m) => [m._id, m.name])))];
-  const lanes = [...new Map(options.flatMap((p) => columns(p).map((lane) => [lane.id, lane.name])))];
+  const lanes = mine ? Object.entries(statuses) : columns(project).map((lane) => [lane.id, lane.name]);
+  if (mine && filters.status?.startsWith('s-')) {
+    // A bookmark from before category filtering can still specify an exact column.
+    const matching = projects.flatMap((p) => columns(p)
+      .filter((c) => c.id === filters.status).map((c) => p.name + ' / ' + c.name));
+    lanes.push([filters.status, matching.length === 1 ? matching[0] : 'Choose a category instead']);
+  }
   const tags = [...new Set(options.flatMap(labelsOf))];
   const count = Object.keys(filters).length;
   function change(key, value) {
@@ -43,7 +49,7 @@ export function Filters({ filters, set, mine }) {
       {(close) => (
         <div className="filter-form">
           {choice('priority', 'Priority', 'All priorities', Object.entries(priorities))}
-          {choice('status', 'Status', 'All statuses', lanes)}
+          {choice('status', mine ? 'Status category' : 'Status', 'All statuses', lanes)}
           {!mine && choice('assignee', 'Assignee', 'Everyone', [['none', 'Unassigned'], ...names])}
           {choice('reviewer', 'Open review for', 'Any reviewer', [['me', 'Me'], ...names])}
           {choice('label', 'Label', 'All labels', tags.map((value) => [value, value]))}
