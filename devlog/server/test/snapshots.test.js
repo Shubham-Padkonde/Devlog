@@ -89,7 +89,19 @@ test(
     for (let i = 1; i <= 15; i++) await snapshot(db, secret, new Date(Date.now() + 86400000 * i));
     assert.equal(await backups.countDocuments(), 15);
     assert.equal(await backups.findOne({ _id: daily._id }), null);
-    assert.equal((await backups.findOne({ _id: 'latest' })).counts.users, 2);
+    const checkpoint = await backups.findOne({ _id: 'latest' });
+    assert.equal(checkpoint.counts.users, 2);
+
+    // An incomplete migration must not publish a daily file, advance the
+    // checkpoint or prune the last fully recoverable archives.
+    await db.collection('activities').insertOne({
+      project, actor: owner, issue: new ObjectId(), revision: 7, sequence: 0, kind: 'issue.created', at: new Date(),
+    });
+    const nextDay = new Date(+checkpoint.createdAt + 86400000);
+    await assert.rejects(snapshot(db, secret, nextDay), /relationships/);
+    assert.equal((await backups.findOne({ _id: 'latest' })).archive, checkpoint.archive);
+    assert.equal(await backups.findOne({ _id: nextDay.toISOString().slice(0, 10) }), null);
+    assert.equal(await backups.countDocuments(), 15);
   }
 );
 

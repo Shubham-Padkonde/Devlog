@@ -1,15 +1,11 @@
 // Offline recovery only. No implicit production URI, overwrites or automatic cutover.
-const { MongoClient, BSON } = require('mongoose').mongo;
+const { MongoClient } = require('mongoose').mongo;
 const { readFile } = require('node:fs/promises');
 const { open } = require('./services/snapshots');
-const { names, unpack, countsOf, checkLinks, createCollections } = require('./services/recovery');
+const { names, decodeAndCheck, countsOf, createCollections } = require('./services/recovery');
 
 async function restore(target, archive, secret, { dryRun = false } = {}) {
-  const { records, source } = unpack(await open(archive, secret));
-  for (const name of names) {
-    records[name] = records[name].map((row) => BSON.deserialize(row, { promoteValues: false }));
-  }
-  checkLinks(records);
+  const { records, source } = decodeAndCheck(await open(archive, secret));
   if (dryRun) return countsOf(records);
   if (!/^devlog_restore_[a-z0-9_]+$/.test(target.databaseName) || target.databaseName === source)
     throw Error('A new restore database is required');

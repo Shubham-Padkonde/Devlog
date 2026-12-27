@@ -90,6 +90,16 @@ function checkLinks(rows) {
   // Receipts may refer to deleted resources, so retries can still be recognized.
 }
 
+// Use the same checks before publishing a new checkpoint and before recovery.
+function decodeAndCheck(bytes) {
+  const { records, source } = unpack(bytes);
+  for (const name of names) {
+    records[name] = records[name].map((row) => BSON.deserialize(row, { promoteValues: false }));
+  }
+  checkLinks(records);
+  return { records, source };
+}
+
 function registeredSchemas() {
   const { models } = require('./db');
   const schemas = new Map(models.map((model) => [model.collection.collectionName, model.schema]));
@@ -109,4 +119,4 @@ async function createCollections(target) {
   }
 }
 
-module.exports = { format, names, countsOf, unpack, checkLinks, registeredSchemas, createCollections };
+module.exports = { format, names, countsOf, unpack, decodeAndCheck, registeredSchemas, createCollections };

@@ -5,7 +5,7 @@ const gzip = promisify(require('node:zlib').gzip);
 const gunzip = promisify(require('node:zlib').gunzip);
 const { BSON } = require('mongoose').mongo;
 
-const { names, format, countsOf, unpack, registeredSchemas } = require('./recovery');
+const { names, format, countsOf, unpack, decodeAndCheck, registeredSchemas } = require('./recovery');
 const limit = 8 * 1024 * 1024;
 const header = Buffer.from('DevLog/1');
 const day = (date) => date.toISOString().slice(0, 10);
@@ -66,6 +66,7 @@ async function snapshot(db, secret, date = new Date(), log) {
   const previous = await store.findOne({ _id: 'latest' });
   if (previous) await open(previous.archive, secret); // Reject accidental key rotation before a write.
   const { data, counts } = await capture(db, date);
+  decodeAndCheck(data);
   const archive = await seal(data, secret);
   const size = { bytes: data.length, remainingBytes: limit - data.length };
   const record = { createdAt: date, archive, counts, ...size };
