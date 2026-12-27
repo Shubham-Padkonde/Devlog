@@ -36,7 +36,11 @@ router.post('/:id/invitations', async (req, res) => {
     if (project.sample) fail(403, 'Sample projects are private.');
     if (project.members.includes(userId)) fail(409, 'Already on this project.');
     if (!(await User.exists({ _id: userId }).session(session))) fail(404, 'Account unavailable.');
-    project.invitations = active(project);
+    const kept = active(project);
+    if (kept.length !== (project.invitations?.length || 0)) await require('../models/Notification').deleteMany({
+      project: project._id, kind: 'invitation', invitation: { $nin: kept.map(i => i._id) },
+    }, { session });
+    project.invitations = kept;
     if (project.invitations.some((i) => i.recipient.equals(userId)))
       fail(409, 'An invitation is already pending.');
     if (project.invitations.length >= 100) fail(409, 'Resolve pending invitations before inviting more people.');
@@ -46,6 +50,7 @@ router.post('/:id/invitations', async (req, res) => {
     });
     project.revision++;
     await project.save({ session });
+    await require('../services/notify').invitation(project, project.invitations.at(-1), session);
     return { project, resource: project.invitations.at(-1).id };
   });
   const project = await projectFor(req.user, req.params.id, true, null, true);
@@ -63,6 +68,7 @@ router.delete('/:id/invitations/:invitationId', async (req, res) => {
     const invitation = project.invitations?.id(key);
     if (!invitation) fail(404, 'Invitation unavailable.');
     recipient = invitation.recipient;
+    await require('../models/Notification').deleteOne({ project: project._id, invitation: key, recipient }, { session });
     project.invitations.pull(key);
     project.revision++;
     await project.save({ session });
@@ -87,6 +93,7 @@ router.post('/invitations/:invitationId/respond', async (req, res) => {
     if (invitation.expiresAt <= new Date()) fail(410, 'Invitation expired. Request a new one.');
     if (project.members.includes(recipient)) fail(409, 'Already on this project.');
     const events = [];
+    await require('../models/Notification').deleteOne({ project: project._id, invitation: key, recipient }, { session });
     project.invitations.pull(key);
     project.revision++;
     if (action === 'accept') {

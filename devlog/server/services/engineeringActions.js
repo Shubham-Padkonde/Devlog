@@ -190,7 +190,10 @@ async function execute(context, issue, link, trigger) {
     return;
   }
   const lane = columns(project).find(c => c.id === rule.target);
-  if (!lane) return 'Target status is no longer in the workflow. Update the rule.';
+  if (!lane) {
+    context.needsOwner = true;
+    return 'Target status is no longer in the workflow. Update the rule.';
+  }
   if (lane.id === issue.status) return 'Already in the requested status.';
   const previous = await Link.findOne({ ...scope(job), issue: issue._id, moveAt: { $exists: true } })
     .select('moveAt movedVersion').sort({ moveAt: -1 }).session(session).lean();
@@ -212,6 +215,7 @@ async function apply(job, conn, project, session) {
     return ignored('Activity predates this connection.');
   const { ids, ambiguous } = await resolve(project._id, job.data.keys, session);
   const events = [];
+  const context = { conn, project, job, session, events };
   let limit;
   if (job.kind === 'push') {
     const issues = await Issue.find({ project: project._id, _id: { $in: [...ids] } }).select('issueId').session(session);
@@ -230,7 +234,7 @@ async function apply(job, conn, project, session) {
       // version and blocked clock. Always load the current version here.
       const issue = await Issue.findOne({ _id: link.issue, project: project._id }).session(session);
       if (!issue) continue;
-      const message = await execute({ conn, project, job, session, events }, issue, link, trigger);
+      const message = await execute(context, issue, link, trigger);
       await link.save({ session });
       job.results.push({
         issue: issue._id, issueId: issue.issueId, action: message ? 'observed' : trigger,
@@ -246,7 +250,7 @@ async function apply(job, conn, project, session) {
   }
   const caution = ambiguous ? 'Ambiguous issue keys skipped. Link the pull request manually.' : limit;
   if (!job.results.length) return ignored(caution || 'No matching link or newer activity already recorded.');
-  return { state: 'done', message: caution || 'Activity processed.', moved: !!events.length };
+  return { state: 'done', needsOwner: context.needsOwner, message: caution || 'Activity processed.', moved: !!events.length };
 }
 
 module.exports = { apply };

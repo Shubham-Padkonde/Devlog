@@ -172,6 +172,8 @@ async function expireInvitations(target, invite) {
     { $set: { 'invitations.$[pending].expiresAt': restoredAt } },
     { arrayFilters: [{ 'pending.expiresAt': { $gt: restoredAt } }] }
   );
+  await target.collection('notifications').updateMany({ kind: 'invitation', expiresAt: { $gt: restoredAt } },
+    { $set: { expiresAt: restoredAt } });
   assert.equal(result.modifiedCount, 1);
   assert.equal(await projects.countDocuments(pending), 0);
   const [expired] = (await projects.findOne({ 'invitations._id': new mongoose.Types.ObjectId(invite._id) })).invitations;
@@ -277,7 +279,7 @@ test(
     ));
     const expected = await counts();
     for (const name of ['users', 'projects', 'issues', 'sequences', 'receipts', 'activities',
-      'reviews', 'comments', 'savedviews', 'sprints', 'sprintfacts', 'releases', ...engineering]) assert(expected[name] > 0, name);
+      'reviews', 'comments', 'savedviews', 'sprints', 'sprintfacts', 'releases', 'notifications', ...engineering]) assert(expected[name] > 0, name);
     assert.equal(expected.importjobs, 2);
     assert.equal(expected.importrows, 1150);
     service = await start({
@@ -304,7 +306,7 @@ test(
       '--nsTo=devlog_restore_large.*',
     ]);
     const target = mongoose.connection.client.db('devlog_restore_large');
-    for (const name of [...ledger, ...engineering, 'sprints', 'sprintfacts', 'releases']) {
+    for (const name of [...ledger, ...engineering, 'notifications', 'sprints', 'sprintfacts', 'releases']) {
       const records = (database) => database.collection(name).find().sort({ _id: 1 }).toArray();
       assert.deepEqual(await records(target), await records(db));
     }
@@ -355,6 +357,8 @@ test(
     const api = await signIn(restoredApp, credentials);
     const member = await signIn(restoredApp, reviewerLogin);
     const outsider = await signIn(restoredApp, guestLogin);
+    assert.equal((await outsider.get('/api/inbox').expect(200)).body.unread, 0);
+    assert((await member.get('/api/inbox').expect(200)).body.items.some(n => n.kind === 'review.requested'));
     assert.deepEqual((await outsider.get('/api/projects/invitations').expect(200)).body, []);
     await outsider.post('/api/projects/invitations/' + invite._id + '/respond')
       .send({ action: 'accept' }).expect(410);

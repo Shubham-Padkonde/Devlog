@@ -94,6 +94,7 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
   app.use('/api', require('./routes/discovery'));
   app.get('/api/dashboard', require('./routes/dashboard'));
   const { today, seen, handoff } = require('./routes/today');
+  app.use('/api/inbox', require('./routes/inbox'));
   app.get('/api/today', today);
   app.post('/api/projects/:id/seen', seen);
   app.get('/api/projects/:id/handoff', handoff);

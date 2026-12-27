@@ -63,6 +63,7 @@ module.exports = async function bulk(req, res) {
         if (card.status !== lane.id)
           events.push(...(await transition(card, lane, await append(projectId, lane.id, session), session)));
       } else {
+        const priorAssignee = card.assignee;
         if (label) {
           const labels = card.labels?.length ? [...card.labels] : card.label ? [card.label] : [];
           if (change.removeLabel && labels.includes(label)) {
@@ -87,7 +88,7 @@ module.exports = async function bulk(req, res) {
           await card.save({ session });
           events.push({
             issue: card._id,
-            ...(label ? { kind: 'issue.edited' } : { kind: 'issue.assigned', subject: card.assignee }),
+            ...(label ? { kind: 'issue.edited' } : { kind: 'issue.assigned', subject: card.assignee, priorAssignee }),
           });
         }
       }

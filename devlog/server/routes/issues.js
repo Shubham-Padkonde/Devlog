@@ -201,13 +201,14 @@ router.put('/:id', (req, res) =>
     if (expectedVersion !== issue.__v) fail(409, 'Issue changed. Review the latest version before saving.');
     verifyAssignee(project, input);
     normalizeLabels(project, input);
+    const priorAssignee = issue.assignee;
     issue.set(input);
     const changed = issue.isModified();
     const assigned = issue.isModified('assignee');
     issue.contentVersion = Issue.contentVersionOf(issue) + (changed ? 1 : 0);
     issue.increment();
     await issue.save({ session });
-    if (assigned) return { kind: 'issue.assigned', subject: issue.assignee };
+    if (assigned) return { kind: 'issue.assigned', subject: issue.assignee, priorAssignee };
     if (changed) return { kind: 'issue.edited' };
   })
 );

@@ -12,6 +12,7 @@ async function stop(connection, session) {
   connection.active = false;
   for (const rule of connection.rules) rule.enabled = false;
   await connection.save({ session });
+  await require('../models/Notification').deleteMany({ project: connection.project, kind: 'automation' }, { session });
   await Delivery.updateMany({
     project: connection.project, generation: connection.generation, state: { $in: ['pending', 'processing'] },
   }, {

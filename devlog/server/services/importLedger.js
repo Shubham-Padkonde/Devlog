@@ -183,6 +183,7 @@ async function rollback(user, job, session) {
   if (remove.length) {
     const target = { ...filter, issue: { $in: remove } };
     await Comment.deleteMany(target, { session });
+    await require('../models/Notification').deleteMany(target, { session });
     const result = await Issue.deleteMany({ ...filter, _id: { $in: remove }, __v: 0 }, { session });
     if (result.deletedCount !== remove.length) fail(409, 'Work changed. Review the import and retry.');
     await Row.updateMany({ job: job._id, issue: { $in: remove } }, { $set: { outcome: 'removed' } }, { session });

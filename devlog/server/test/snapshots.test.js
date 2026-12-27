@@ -51,7 +51,7 @@ test(
     const counts = {
       users: 1, projects: 1, issues: 1, sequences: 1, receipts: 1, activities: 0, reviews: 0,
       comments: 0, savedviews: 0, importjobs: 0, importrows: 0, sprints: 0, sprintfacts: 0, releases: 0,
-      engineeringconnections: 0, pulllinks: 0, engineeringdeliveries: 0,
+      engineeringconnections: 0, pulllinks: 0, engineeringdeliveries: 0, notifications: 0,
     };
     assert.deepEqual((await saved)[0], counts);
     const daily = await backups.findOne({ _id: new Date().toISOString().slice(0, 10) });
@@ -146,7 +146,7 @@ test('legacy archives export and recover without invented history, incomplete sn
   assert.equal(await readDaily(db, secret, '2026-01-04'), archive);
   assert.deepEqual(await restore(restored, archive, secret), {
     ...counts, activities: 0, reviews: 0, comments: 0, savedviews: 0, importjobs: 0, importrows: 0, sprints: 0, sprintfacts: 0, releases: 0,
-    engineeringconnections: 0, pulllinks: 0, engineeringdeliveries: 0,
+    engineeringconnections: 0, pulllinks: 0, engineeringdeliveries: 0, notifications: 0,
   });
   assert.equal((await restored.collection('projects').findOne()).historyStartedAt, undefined);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'devlog-recovery-'));
@@ -298,7 +298,7 @@ test('v2 handoff snapshots keep embedded comments and open reviews without fabri
   assert.deepEqual(counts, {
     users: 4, projects: 1, issues: 1, sequences: 1, receipts: 0, activities: 1, reviews: 1,
     comments: 0, savedviews: 0, importjobs: 0, importrows: 0, sprints: 0, sprintfacts: 0, releases: 0,
-    engineeringconnections: 0, pulllinks: 0, engineeringdeliveries: 0,
+    engineeringconnections: 0, pulllinks: 0, engineeringdeliveries: 0, notifications: 0,
   });
 });
 
@@ -352,7 +352,7 @@ test('v3 restores workflow, graph, discussion, roles, saved views and indexes wh
   for (const [name, docs] of Object.entries(rows)) if (docs.length) await db.collection(name).insertMany(docs);
   const counts = Object.fromEntries(Object.entries(rows).map(([name, docs]) => [name, docs.length]));
   Object.assign(counts, { importjobs: 0, importrows: 0, sprints: 0, sprintfacts: 0, releases: 0,
-    engineeringconnections: 0, pulllinks: 0, engineeringdeliveries: 0 });
+    engineeringconnections: 0, pulllinks: 0, engineeringdeliveries: 0, notifications: 0 });
   const archive = archiveOf(rows, secret, 3);
   assert.deepEqual(await restore(null, archive, secret, { dryRun: true }), counts);
   assert.deepEqual(await target.listCollections().toArray(), []);
@@ -508,4 +508,19 @@ test('a populated v5 archive initializes engineering with no inherited grants or
   const counts = await restore(null, archiveOf(old, secret, 5), secret, { dryRun: true });
   assert.equal(counts.importrows, old.importrows.length);
   assert.deepEqual([counts.engineeringconnections, counts.pulllinks, counts.engineeringdeliveries], [0,0,0]);
+});
+
+test('v6 restores with an empty inbox, v7 rejects cross-project or unauthorized inbox references', async () => {
+  const secret = randomBytes(32).toString('hex');
+  const v6 = { ...transferWorkspace(), sprints: [], sprintfacts: [], releases: [],
+    engineeringconnections: [], pulllinks: [], engineeringdeliveries: [] };
+  const counts = await restore(null, archiveOf(v6, secret, 6), secret, { dryRun: true });
+  assert.equal(counts.notifications, 0);
+  const project = v6.projects[0]._id;
+  const base = { _id: new (require('mongoose').Types.ObjectId)(), at: new Date(), project, source: 'assignment',
+    kind: 'assigned', recipient: v6.projects[0].createdBy, issue: v6.issues[0]._id };
+  for (const field of ['issue', 'recipient', 'project']) {
+    const records = { ...v6, notifications: [{ ...base, [field]: new (require('mongoose').Types.ObjectId)() }] };
+    await assert.rejects(restore(null, archiveOf(records, secret, 7), secret, { dryRun: true }), /Inconsistent/);
+  }
 });

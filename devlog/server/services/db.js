@@ -15,7 +15,7 @@ const Receipt = mongoose.model(
 );
 
 const models = [
-  Issue, Project, User, Sequence, Receipt, require('../models/Activity'), require('../models/Review'),
+  Issue, Project, User, Sequence, Receipt, require('../models/Notification'), require('../models/Activity'), require('../models/Review'),
   require('../models/ImportJob'), require('../models/ImportRow'),
   require('../models/SavedView'), require('../models/Comment'),
   require('../models/Sprint'), require('../models/SprintFact'), require('../models/Release'),

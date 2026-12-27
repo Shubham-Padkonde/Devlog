@@ -32,9 +32,25 @@ async function processOne(provider, io) {
   }, { sort: { availableAt: 1, _id: 1 }, returnDocument: 'after' }).lean();
   if (!claim) return false;
   const lock = { _id: claim._id, state: 'processing', lease: claim.lease };
-  const finish = (state, message, seconds = 0) => Delivery.updateOne(lock, {
-    $set: { state, message, availableAt: new Date(Date.now() + 1000 * seconds) }, $unset: { lease: 1 },
-  });
+  // Publish only a generic owner alert, never a repository identifier or
+  // delivery payload. The lease and generation fence retries and disconnect.
+  const finish = async (state, message, seconds = 0) => {
+    const update = {
+      $set: { state, message, availableAt: new Date(Date.now() + 1000 * seconds) }, $unset: { lease: 1 },
+    };
+    if (state !== 'failed') return Delivery.updateOne(lock, update);
+    const recipient = await mongoose.connection.transaction(async session => {
+      const changed = await Delivery.updateOne(lock, update, { session });
+      if (!changed.modifiedCount) return;
+      const conn = await Connection.findOneAndUpdate({ ...fence(claim), 'rules.enabled': true },
+        { $inc: { serial: 1 } }, { session, timestamps: false });
+      if (!conn) return;
+      if (!await Project.exists({ _id: conn.project, createdBy: conn.owner, members: conn.owner }).session(session)) return;
+      await require('./notify').automation(claim, conn, session);
+      return conn.owner;
+    });
+    if (io && recipient) io.to('user:' + recipient).emit('inbox');
+  };
   if (claim.attempts >= attempts) {
     await finish('failed', 'The previous worker stopped. Retry limit reached.');
     return true;
@@ -70,8 +86,9 @@ async function processOne(provider, io) {
         : conflict ? { state: 'ignored', message: 'Conflicting heads. Recheck GitHub. No automation executed.' }
         : await require('./engineeringActions').apply(row, current, project, session);
       row.set({ state: outcome.state, message: outcome.message, lease: undefined });
+      if (allowed && outcome.needsOwner) await require('./notify').automation(row, current, session);
       await row.save({ session });
-      return project && { project, moved: outcome.moved, conflict, serial: current.serial };
+      return project && { project, moved: outcome.moved, needsOwner: outcome.needsOwner, conflict, serial: current.serial };
     }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
     if (result?.conflict) {
       // An unsuccessful read leaves the durable unverified state visible.
@@ -82,6 +99,7 @@ async function processOne(provider, io) {
     if (result && io) {
       const { project, moved } = result;
       const rooms = project.members.map(id => 'user:' + id);
+      if (result.needsOwner) io.to('user:' + owner).emit('inbox');
       if (moved) io.to(rooms).emit('changed', { project: project.id, revision: project.revision });
       io.to(rooms).emit('engineering', { project: project.id });
     }

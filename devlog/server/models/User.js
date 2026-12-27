@@ -8,6 +8,7 @@ const schema = new mongoose.Schema(
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, required: true, select: false },
     avatar: { type: String, default: '' },
+    inboxPreferences: { type: mongoose.Schema.Types.Mixed, select: false },
     sessionVersion: { type: Number, default: 0 },
   },
   { timestamps: true }

@@ -7,9 +7,10 @@ const handoff = [...legacy, 'activities', 'reviews'];
 const teamwork = [...handoff, 'comments', 'savedviews'];
 const migration = [...teamwork, 'importjobs', 'importrows'];
 const planning = [...migration, 'sprints', 'sprintfacts', 'releases'];
-const names = [...planning, 'engineeringconnections', 'pulllinks', 'engineeringdeliveries'];
-const format = 6;
-const manifests = new Map([[2, handoff], [3, teamwork], [4, migration], [5, planning], [format, names]]);
+const engineering = [...planning, 'engineeringconnections', 'pulllinks', 'engineeringdeliveries'];
+const names = [...engineering, 'notifications'];
+const format = 7;
+const manifests = new Map([[2, handoff], [3, teamwork], [4, migration], [5, planning], [6, engineering], [format, names]]);
 
 function countsOf(records) {
   return Object.fromEntries(names.map((name) => [name, records[name].length]));
@@ -402,6 +403,29 @@ function checkLinks(rows) {
     checkStatus(project, event, true);
     if (event.previousCategory != null) {
       requireLink(event.kind === 'issue.moved' && categories.includes(event.previousCategory));
+    }
+  }
+  const Notification = require('../models/Notification');
+  const allowed = Object.keys(Notification.optionsFor());
+  for (const user of users.values()) requireLink(Object.entries(user.inboxPreferences || {})
+    .every(([key, value]) => allowed.includes(key) && typeof value === 'boolean'));
+  requireLink(unique(rows.notifications.map(n => n.recipient + '/' + n.source)));
+  for (const n of rows.notifications) {
+    const p = projects.get(String(n.project));
+    requireLink(p && account(n.recipient) && (!n.actor || account(n.actor)) &&
+      Object.hasOwn(Notification.categories, n.kind) && n.at instanceof Date &&
+      (n.readAt == null || n.readAt instanceof Date) && typeof n.source === 'string');
+    if (n.kind === 'invitation') {
+      requireLink(!n.issue && !n.comment && p.invitations?.some(i => same(i._id, n.invitation) &&
+        same(i.recipient, n.recipient) && +i.expiresAt === +n.expiresAt));
+    } else {
+      requireLink(member(p, n.recipient) && !n.invitation);
+      if (n.kind === 'automation') requireLink(!n.issue && same(p.createdBy, n.recipient));
+      else {
+        const issue = issues.get(String(n.issue));
+        requireLink(issue && same(issue.project, n.project));
+        if (n.kind === 'due') requireLink(same(n.recipient, issue.assignee) && n.due === issue.due);
+      }
     }
   }
   require('./recoverEngineering').validate(rows, projects, issues, requireLink);

@@ -18,6 +18,9 @@ async function restore(target, archive, secret, { dryRun = false } = {}) {
       if (invitation.expiresAt > now) invitation.expiresAt = now;
     }
   }
+  for (const row of records.notifications) {
+    if (row.kind === 'invitation' && row.expiresAt > now) row.expiresAt = now;
+  }
   // Restoring a checkpoint must never publish pending work. Preserve staged
   // rows and progress for an explicit resume after the operator reconciles.
   for (const job of records.importjobs) {

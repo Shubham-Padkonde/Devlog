@@ -3,6 +3,7 @@ const { createHash } = require('node:crypto');
 const { z } = require('zod');
 const { Receipt } = require('./db');
 const Activity = require('../models/Activity');
+const Notification = require('../models/Notification');
 const Review = require('../models/Review');
 const Comment = require('../models/Comment');
 const ImportJob = require('../models/ImportJob');
@@ -28,6 +29,7 @@ async function history({ project, events = [], deletedProject, deletedIssue }, a
       await Delivery.deleteMany(filter, { session });
     }
     // Completed engineering executions retain the old issue key, just like sprint facts.
+    await Notification.deleteMany(filter, { session });
     await Activity.deleteMany(filter, { session });
     await Review.deleteMany(filter, { session });
     await Comment.deleteMany(filter, { session });
@@ -52,9 +54,10 @@ async function history({ project, events = [], deletedProject, deletedIssue }, a
     await Project.updateOne({ _id: project._id }, { $set: { historyStartedAt: at } },
       { session, timestamps: false });
   }
-  await Activity.insertMany(events.map((event, sequence) => ({
+  const records = await Activity.insertMany(events.map((event, sequence) => ({
     ...event, project: project._id, revision: project.revision, sequence, actor, at,
   })), { session });
+  await require('./notify').activities(project, records, events, session);
   if (project.planning) await require('./sprintFacts').onMoves(project, events, actor, at, session);
 }
 
@@ -85,6 +88,7 @@ async function write(req, perform) {
         const { resource, project, removed, deletedProject } = mutation;
         if (removed) {
           const scope = { project: project._id };
+          await Notification.deleteMany({ ...scope, recipient: removed }, { session });
           await SavedView.deleteMany({ ...scope, owner: removed, shared: false }, { session });
           await SavedView.updateMany(scope, { $pull: { pinnedBy: removed } }, { session });
         }
