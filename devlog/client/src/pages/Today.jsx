@@ -9,6 +9,7 @@ import { pathFor } from '../utils/config';
 import { describe, issueLink, nameOf, when } from '../utils/handoff';
 import { Failure, ProjectIcon, Skeleton } from '../components/Kit';
 import Handoff from '../components/Handoff';
+import { Mentions } from '../components/Discussion';
 import './today.css';
 
 const fromToday = { fromToday: true };
@@ -198,6 +199,7 @@ export default function Today() {
           </div>
         )}
       </section>
+      <Mentions />
       <section aria-label="Since you left">
         <h2>Since you left</h2>
         {updates.length ? (

@@ -69,13 +69,17 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
 
   app.use(['/api/auth/login', '/api/auth/register'], rt.limit('auth', 20, 600000));
   app.use('/api/projects/:id/candidates', rt.limit('search', 45));
+  const queries = rt.limit('queries', 240);
   const writes = rt.limit('writes', 100);
   app.use('/api', (req, res, next) =>
-    ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? next() : writes(req, res, next)
+    ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? next()
+      : req.method === 'POST' && ['/search','/issues/query','/issues/query/mine','/issues/query/board'].includes(req.path)
+        ? queries(req,res,next) : writes(req, res, next)
   );
   mountFixtures?.(app);
   app.use('/api/auth', auth.router);
   app.use('/api', verify);
+  app.use('/api', require('./routes/discovery'));
   app.get('/api/dashboard', require('./routes/dashboard'));
   const { today, seen, handoff } = require('./routes/today');
   app.get('/api/today', today);

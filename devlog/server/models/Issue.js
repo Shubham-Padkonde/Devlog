@@ -27,6 +27,7 @@ const issueSchema = new mongoose.Schema(
     assignee: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     reporter: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     comments: [commentSchema],
+    commentCount: { type: Number, min: 0 },
     order: { type: Number, default: 0 },
     // No schema default. Existing issues and reviews used __v before this field existed.
     contentVersion: { type: Number, min: 0 },

@@ -16,6 +16,7 @@ const Receipt = mongoose.model(
 
 const models = [
   Issue, Project, User, Sequence, Receipt, require('../models/Activity'), require('../models/Review'),
+  require('../models/SavedView'), require('../models/Comment'),
 ];
 
 async function initialize({ allowBackfill = false } = {}) {

@@ -48,7 +48,7 @@ test(
     assert.throws(() => schedule({ db, server, log, secret: 'short' }), /Invalid configuration/);
     const saved = once(events, 'saved');
     const stop = schedule({ db, server, secret, log, interval: 75 });
-    const counts = { users: 1, projects: 1, issues: 1, sequences: 1, receipts: 1, activities: 0, reviews: 0 };
+    const counts = { users: 1, projects: 1, issues: 1, sequences: 1, receipts: 1, activities: 0, reviews: 0, comments: 0, savedviews: 0 };
     assert.deepEqual((await saved)[0], counts);
     const daily = await backups.findOne({ _id: new Date().toISOString().slice(0, 10) });
     assert(!JSON.stringify(daily).includes('fictional_hash'));
@@ -140,7 +140,7 @@ test('legacy archives export and recover without invented history, incomplete sn
   await store.insertOne({ _id: '2026-01-04', archive, createdAt, counts });
   const restored = client.db('devlog_restore_legacy');
   assert.equal(await readDaily(db, secret, '2026-01-04'), archive);
-  assert.deepEqual(await restore(restored, archive, secret), { ...counts, activities: 0, reviews: 0 });
+  assert.deepEqual(await restore(restored, archive, secret), { ...counts, activities: 0, reviews: 0, comments: 0, savedviews: 0 });
   assert.equal((await restored.collection('projects').findOne()).historyStartedAt, undefined);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'devlog-recovery-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));

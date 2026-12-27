@@ -1,8 +1,9 @@
 // Keep the original five collections readable. History starts with observed writes only.
 const { BSON } = require('mongoose').mongo;
 const legacy = ['users', 'projects', 'issues', 'sequences', 'receipts'];
-const names = [...legacy, 'activities', 'reviews'];
-const format = 2;
+const handoff = [...legacy, 'activities', 'reviews'];
+const names = [...handoff, 'comments', 'savedviews'];
+const format = 3;
 
 function countsOf(records) {
   return Object.fromEntries(names.map((name) => [name, records[name].length]));
@@ -13,21 +14,18 @@ function countsOf(records) {
 function unpack(bytes) {
   const data = BSON.deserialize(bytes, { promoteBuffers: true });
   const old = !Object.hasOwn(data, 'format') && !Object.hasOwn(data, 'records');
-  if (!old && (data.format !== format || Object.hasOwn(data, 'collections'))) {
+  if (!old && (![2, format].includes(data.format) || Object.hasOwn(data, 'collections'))) {
     throw Error('Unsupported snapshot payload');
   }
   const records = old ? data.collections : data.records;
-  const expected = old ? legacy : names;
+  const expected = old ? legacy : data.format === 2 ? handoff : names;
   if (typeof data.source !== 'string' || !data.source || !(data.createdAt instanceof Date) ||
       Object.keys(records || {}).length !== expected.length ||
       expected.some((name) => !Array.isArray(records[name]) ||
         (!old && records[name].length !== data.counts?.[name]))) {
     throw Error('Incomplete snapshot');
   }
-  if (old) {
-    records.activities = [];
-    records.reviews = [];
-  }
+  for (const name of names) if (!expected.includes(name)) records[name] = [];
   return { source: data.source, createdAt: data.createdAt, records, expected };
 }
 
@@ -64,7 +62,30 @@ function checkLinks(rows) {
         Number(position.sequence) >= 0);
     }
   }
+  const comments = byId(rows.comments);
+  const threads = new Map();
+  for (const comment of rows.comments) {
+    const issue = issues.get(String(comment.issue));
+    const position = Number(comment.position);
+    requireLink(issue && same(issue.project, comment.project) && account(comment.user) &&
+      (comment.mentions || []).every(account) && Number.isInteger(position) &&
+      position >= 0 && position < Number(issue.commentCount));
+    const key = String(issue._id);
+    if (!threads.has(key)) threads.set(key, new Set());
+    const positions = threads.get(key);
+    requireLink(!positions.has(position));
+    positions.add(position);
+  }
+  for (const view of rows.savedviews) {
+    const project = projects.get(String(view.project));
+    requireLink(project && account(view.owner) && (view.shared || member(project, view.owner)) &&
+      (view.pinnedBy || []).every((id) => member(project, id)) && ['board', 'list'].includes(view.mode));
+  }
   for (const issue of rows.issues) {
+    if (issue.commentCount != null) {
+      requireLink(!issue.comments?.length &&
+        Number(issue.commentCount) === (threads.get(String(issue._id))?.size || 0));
+    }
     const project = projects.get(String(issue.project));
     requireLink(project && account(issue.reporter) && (!issue.assignee || collaborator(project, issue.assignee)));
     if (Object.hasOwn(issue, 'contentVersion')) {
@@ -98,7 +119,8 @@ function checkLinks(rows) {
       (!event.subject || account(event.subject)) &&
       (!event.issue || (issue && same(issue.project, event.project))) &&
       (!event.review || (review && same(review.issue, event.issue))) &&
-      (!event.comment || issue?.comments?.some((c) => same(c._id, event.comment))));
+      (!event.comment || (issue && (issue.comments?.some((c) => same(c._id, event.comment)) ||
+        same(comments.get(String(event.comment))?.issue, issue._id)))));
   }
   // Receipts may refer to deleted resources, so retries can still be recognized.
 }

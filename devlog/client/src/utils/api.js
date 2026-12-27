@@ -85,7 +85,10 @@ export function changed({ project, revision }) {
 }
 
 export async function get(url, params, signal) {
-  const { data } = await api.get(url, { params, signal });
+  const privateSearch = (params?.q || params?.label) && /^\/issues(\/(mine|board))?$/.test(url);
+  const { data } = privateSearch
+    ? await api.post(url.replace('/issues', '/issues/query'), params, {signal})
+    : await api.get(url, { params, signal });
   signal?.throwIfAborted();
   const roster = url === '/dashboard' && data.projects;
   const versions =

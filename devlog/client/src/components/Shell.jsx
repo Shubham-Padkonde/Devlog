@@ -1,3 +1,4 @@
+import CommandSearch from './CommandSearch';
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useMatch } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -246,6 +247,7 @@ export default function Shell({ user, toggle, dark }) {
               )}
               <strong className="truncate">{title}</strong>
             </div>
+            <CommandSearch />
             <div role="status" className={'live ' + (connection === 'Live' ? 'connected' : '')}>
               <i />
               {connection}

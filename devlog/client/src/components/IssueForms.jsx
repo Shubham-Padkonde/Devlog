@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link2, Pencil, Trash2, Send } from 'lucide-react';
+import { Link2, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useDraft, useDraftSave } from '../hooks/useDraft';
 import { useWorkspace } from '../hooks/data';
 import { statuses, priorities, labels, pathFor, canEdit } from '../utils/config';
 import { get, message, refresh, requestKey } from '../utils/api';
+import Discussion from './Discussion';
 import Reviews from './Reviews';
 import { Modal, Avatar, Conflicts, Failure, Skeleton, Priority, Tag } from './Kit';
 
@@ -194,14 +195,11 @@ export function IssueDrawer({ id, close }) {
     label: issue?.label || '',
     assignee: issue?.assignee?._id || null,
   });
-  const [comment, type] = useState('');
   const [copy, setCopy] = useState(false);
   const [deleting, confirm] = useState(null);
   const [busy, run] = useDraftSave();
   const [error, report] = useState('');
   const [send] = useState(requestKey);
-  // A status or editor save must not replace a comment's pending retry key.
-  const [sendComment] = useState(requestKey);
   function save(method, endpoint, body, done, request = send) {
     report('');
     run(() => request(method, endpoint, body), done, (e) => {
@@ -366,43 +364,10 @@ export function IssueDrawer({ id, close }) {
         </>
       )}
       {error && <p role="alert">{error}</p>}
-      {!editing && (
-        <>
-          <Reviews issue={issue} busy={busy} save={save} />
-          <h2 className="issue-heading">Comments · {issue.comments.length}</h2>
-          {issue.comments.map((c) => (
-            <div className="comment" key={c._id}>
-              <Avatar user={c.user} />
-              <div>
-                <strong>{c.user?.name}</strong>
-                <small>{new Date(c.createdAt).toLocaleDateString()}</small>
-                <p className="copy">{c.text}</p>
-              </div>
-            </div>
-          ))}
-          {!viewer && <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!busy && comment.trim())
-                save('post', url + '/comments', { text: comment }, () => type(''), sendComment);
-            }}
-          >
-            <textarea
-              aria-label="Comment"
-              disabled={busy}
-              required
-              maxLength={6000}
-              value={comment}
-              onChange={(e) => type(e.target.value)}
-              placeholder="Leave a comment…"
-            />
-            <button className="btn primary" disabled={busy || !comment.trim()}>
-              <Send size={15} />
-              Comment
-            </button>
-          </form>}
-        </>
-      )}
+      {!editing && <Reviews issue={issue} busy={busy} save={save} />}
+      <div hidden={editing}>
+        <Discussion issue={issue} busy={busy} save={save} readOnly={viewer} />
+      </div>
     </Modal>
   );
 }

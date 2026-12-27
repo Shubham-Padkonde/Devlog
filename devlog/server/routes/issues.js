@@ -2,6 +2,8 @@ const router = require('express').Router();
 const { z } = require('zod');
 const Issue = require('../models/Issue');
 const Review = require('../models/Review');
+const discussion = require('../services/discussion');
+router.use(require('./discussion'));
 const list = require('../services/issueList');
 const { continuation, token } = require('../services/continuation');
 const mongoose = require('mongoose');
@@ -20,6 +22,8 @@ const fields = {
   due: z.union([z.iso.date(), z.literal('')]),
   label: z.enum(['', 'Frontend', 'Backend', 'Design', 'Bug', 'Feature', 'DevOps', 'Docs', 'Research']),
 };
+router.post('/query', (req,res)=>list(req,res,false));
+router.post('/query/mine', (req,res)=>list(req,res,true));
 router.get('/mine', (req, res) => list(req, res, true));
 router.get('/', (req, res) => list(req, res, false));
 
@@ -60,11 +64,11 @@ async function detail(user, resource, cursor) {
       const page = await reviewPage(user, project, issue, cursor, session);
       if (cursor) return { project: project._id, projectRevision: project.revision, ...page };
       await issue.populate({
-        path: 'assignee reporter comments.user',
+        path: 'assignee reporter',
         select: 'name avatar',
         ordered: true,
       });
-      return { ...issue.toObject(), projectRevision: project.revision, ...page };
+      return { ...issue.toObject(), ...await discussion.detail(issue, session), projectRevision: project.revision, ...page };
     },
     { readConcern: { level: 'snapshot' } }
   );
@@ -196,13 +200,8 @@ router.delete('/:id', (req, res) =>
   )
 );
 router.post('/:id/comments', (req, res) =>
-  modify(req, res, async (issue, project, session) => {
-    const input = z.strictObject({ text: text.min(1) }).parse(req.body);
-    issue.comments.push({ user: req.user._id, text: input.text });
-    issue.contentVersion = Issue.contentVersionOf(issue) + 1;
-    await issue.save({ session });
-    return { kind: 'issue.commented', comment: issue.comments.at(-1)._id };
-  })
+  modify(req, res, (issue, project, session) =>
+    discussion.comment(issue, project, session, req.user, req.body))
 );
 // Check the actual write token from the drawer, even for an order-only edit.
 // The recorded decision refers to the content version shown to the reviewer.

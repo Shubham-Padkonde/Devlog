@@ -7,7 +7,6 @@ import {
   Plus,
   Columns3,
   List,
-  SlidersHorizontal,
   ArrowUpDown,
   UserPlus,
   CalendarDays,
@@ -16,9 +15,9 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { useIssues, useWorkspace, useDelayed } from '../hooks/data';
+import { useIssues, useWorkspace, } from '../hooks/data';
 import { message, requestKey, refresh } from '../utils/api';
-import { canEdit, dateText, priorities, statuses } from '../utils/config';
+import { canEdit, dateText, statuses } from '../utils/config';
 import {
   Avatar,
   Faces,
@@ -31,6 +30,8 @@ import {
   Failure,
   Popover,
 } from '../components/Kit';
+import useBoardView from '../hooks/useBoardView';
+import { Filters, SavedViews } from '../components/Views';
 import { IssueDrawer } from '../components/IssueForms';
 
 function Card({ issue, select }) {
@@ -145,89 +146,13 @@ function Rows({ issues, select, mine }) {
 }
 
 const sorts = { manual: 'Manual order', priority: 'Priority', due: 'Due date', new: 'Newest first' };
-function Filters({ filters, set, mine }) {
-  const { project } = useWorkspace();
-  const count = Object.keys(filters).length;
-  function change(name, value) {
-    const updated = { ...filters, [name]: value };
-    if (!value) delete updated[name];
-    set(updated);
-  }
-  return (
-    <Popover
-      label="Filter issues"
-      active={count > 0}
-      trigger={
-        <>
-          <SlidersHorizontal size={15} />
-          <span>Filter</span>
-          {count || ''}
-        </>
-      }
-    >
-      {(close) => (
-        <>
-          <strong>Filters</strong>
-          <label>
-            Priority
-            <select value={filters.priority || ''} onChange={(e) => change('priority', e.target.value)}>
-              <option value="">All priorities</option>
-              {Object.entries(priorities).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </label>
-          {mine ? (
-            <label>
-              Status
-              <select value={filters.status || ''} onChange={(e) => change('status', e.target.value)}>
-                <option value="">All statuses</option>
-                {Object.entries(statuses).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <label>
-              Assignee
-              <select value={filters.assignee || ''} onChange={(e) => change('assignee', e.target.value)}>
-                <option value="">Everyone</option>
-                {project.members.map((m) => (
-                  <option key={m._id} value={m._id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="actions">
-            <button className="btn" onClick={() => set({})}>
-              Reset
-            </button>
-            <button className="btn primary" onClick={close}>
-              Done
-            </button>
-          </div>
-        </>
-      )}
-    </Popover>
-  );
-}
-
 export default function Board({ mine = false }) {
   const { project, star, stars, open, user, projects } = useWorkspace();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const { state } = useLocation();
   const go = useNavigate();
-  const [view, show] = useState(mine ? 'list' : 'board');
-  const [search, type] = useState('');
-  const q = useDelayed(search.trim());
-  const [filters, set] = useState({});
-  const [sort, order] = useState(mine ? 'new' : 'manual');
+  const settings = useBoardView(mine);
+  const {view, show, search, type, q, filters, set, sort, order, reset, drawer}=settings;
   const [pending, optimistic] = useState(null);
   const [send] = useState(requestKey);
   const query = useIssues(project?._id, { ...filters, sort, q: q || undefined });
@@ -243,12 +168,7 @@ export default function Board({ mine = false }) {
   }));
   function select(issue) {
     if (mine) go('/projects/' + issue.project + '/board?issue=' + issue._id);
-    else setParams({ issue: issue._id });
-  }
-  function reset() {
-    set({});
-    type('');
-    order(mine ? 'new' : 'manual');
+    else drawer(issue._id);
   }
   async function move({ source, destination, draggableId }) {
     if (!destination || pending || locked) return;
@@ -272,6 +192,8 @@ export default function Board({ mine = false }) {
       optimistic(null);
     }
   }
+  if (settings.pending) return <Skeleton />;
+  if (settings.unavailable) return <Empty title="View unavailable" detail="Choose a different view or clear this link." label="Clear view" action={settings.reset} />;
   const starred = stars.includes(project?._id);
   return (
     <>
@@ -315,6 +237,7 @@ export default function Board({ mine = false }) {
       ) : (
         <h1>My issues</h1>
       )}
+      {!mine && <SavedViews settings={settings} />}
       <div className="toolbar">
         {!mine && (
           <div className="view-toggle">
@@ -419,7 +342,7 @@ export default function Board({ mine = false }) {
         <IssueDrawer
           key={params.get('issue') + String(canEdit(project,user))}
           id={params.get('issue')}
-          close={() => state?.fromToday ? go(-1) : setParams({}, { replace: true })}
+          close={() => state?.fromToday ? go(-1) : drawer(null)}
         />
       )}
     </>

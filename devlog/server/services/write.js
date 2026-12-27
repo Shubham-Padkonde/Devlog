@@ -4,6 +4,8 @@ const { z } = require('zod');
 const { Receipt } = require('./db');
 const Activity = require('../models/Activity');
 const Review = require('../models/Review');
+const Comment = require('../models/Comment');
+const SavedView = require('../models/SavedView');
 const Project = require('../models/Project');
 const { fail } = require('./access');
 
@@ -15,6 +17,8 @@ async function history({ project, events = [], deletedProject, deletedIssue }, a
     if (deletedIssue) filter.issue = deletedIssue;
     await Activity.deleteMany(filter, { session });
     await Review.deleteMany(filter, { session });
+    await Comment.deleteMany(filter, { session });
+    if (deletedProject) await SavedView.deleteMany(filter, { session });
     return;
   }
   if (!events.length) return;
@@ -53,6 +57,11 @@ async function write(req, perform) {
         }
         const mutation = await perform(session);
         const { resource, project, removed, deletedProject } = mutation;
+        if (removed) {
+          const scope = { project: project._id };
+          await SavedView.deleteMany({ ...scope, owner: removed, shared: false }, { session });
+          await SavedView.updateMany(scope, { $pull: { pinnedBy: removed } }, { session });
+        }
         await history(mutation, req.user._id, session);
         if (receiptId) await Receipt.create([{ _id: receiptId, hash, resource }], { session });
         notice = { project, removed, deletedProject };
