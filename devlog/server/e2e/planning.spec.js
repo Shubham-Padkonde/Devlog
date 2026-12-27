@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { test, expect, button, field, post, live, url, headers } = require('./team')(
-  'Priya', 'Alex', { Priya: { timezoneId: 'America/Los_Angeles' }, Alex: { timezoneId: 'Asia/Kolkata' } }
+  'Priya', 'Alex', { Priya: { timezoneId: 'America/Los_Angeles' }, Alex: { timezoneId: 'Asia/Kolkata' } },
+  { isolateApp: true }
 );
 const link = (page, name) => page.getByRole('link', { name, exact: true });
 const region = (page, name) => page.getByRole('region', { name, exact: true });

@@ -20,8 +20,12 @@ async function live(page) {
   await expect(page.locator('.live')).toHaveText('Live');
 }
 
-module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', options = {}, { processImports, github } = {}) {
+module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', options = {}, { processImports, github, isolateApp = false } = {}) {
   let repl, app, provider;
+  async function listen() {
+    app = await require('../app').createApp({ redisUrl: '', processImports, github: provider?.github });
+    await new Promise((resolve) => app.server.listen(port, '127.0.0.1', resolve));
+  }
   const test = base.extend({
     team: async ({ browser }, use, testInfo) => {
       const contexts = [];
@@ -31,12 +35,18 @@ module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', op
         contexts.push(context);
         const page = await context.newPage();
         page.on('pageerror', (error) => errors.push(error.message));
+        if (isolateApp) page.on('response', response => {
+          if (response.status() === 429) errors.push('Unexpected rate limit on ' + new URL(response.url()).pathname);
+        });
         const identity = options[name] ? name.toLowerCase() + '-' + testInfo.testId.slice(-6) : randomUUID();
         const credentials = { email: identity + '@example.test', password: randomUUID() };
         const { user } = await post(page, 'auth/register', { ...credentials, name });
         return { page, user, credentials };
       }
       try {
+        // All browsers here share a loopback address. Independent write-heavy
+        // scenarios need separate app lifetimes and the normal production limits.
+        if (isolateApp) await listen();
         const owner = await account(ownerName);
         const member = await account(memberName);
         const project = await post(owner.page, 'projects', { name: 'Private test board' });
@@ -65,6 +75,10 @@ module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', op
         expect(errors).toEqual([]);
       } finally {
         await Promise.all(contexts.map((c) => c.close()));
+        if (isolateApp) {
+          await app?.close();
+          app = null;
+        }
       }
     },
   });
@@ -78,8 +92,7 @@ module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', op
     await mongoose.connect(process.env.MONGO_URI);
     await require('../services/db').initialize();
     provider = await github?.();
-    app = await require('../app').createApp({ redisUrl: '', processImports, github: provider?.github });
-    await new Promise((resolve) => app.server.listen(port, '127.0.0.1', resolve));
+    if (!isolateApp) await listen();
   });
   test.afterAll(async () => {
     await app?.close();
