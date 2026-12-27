@@ -2,13 +2,15 @@ import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd';
 import { useSearchParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, GripVertical, Layers, ListFilter, X } from 'lucide-react';
+import { ChevronsLeft, ChevronLeft, ChevronRight, GripVertical, Layers, ListFilter, X } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useDelayed } from '../hooks/data';
 import { columns } from '../utils/workflow';
 import { get, refresh } from '../utils/api';
 import { Empty, Failure, SearchField, Skeleton, Status } from './Kit';
 import { IssueDrawer } from './IssueForms';
+
+const pageSize = 50;
 
 function useItems({ project, url, q, group, revision }, sprint, page) {
   const scope = { sprint, page, q, group };
@@ -79,7 +81,7 @@ function PlanningRow({ issue, index, editable, locked, grouped, reorder, project
 function PlanColumn({ id, name, page, turn, query, selected, choose, grouped, q, ...row }) {
   const { data, isPending, isError } = query;
   const list = data?.items || [];
-  const pages = Math.ceil((data?.total || 0) / 50);
+  const pages = Math.ceil((data?.total || 0) / pageSize);
   const selectedHere = selected?.id === id;
   const selection = selectedHere ? selected.items : [];
   const count = selection.length;
@@ -112,6 +114,8 @@ function PlanColumn({ id, name, page, turn, query, selected, choose, grouped, q,
         <>
           {pages > 1 && (
             <div className="plan-pagination">
+              <button className="icon-btn" aria-label="First page" disabled={page <= 1}
+                onClick={() => turn(1)}><ChevronsLeft /></button>
               <button className="icon-btn" aria-label="Previous page" disabled={page <= 1}
                 onClick={() => turn(page - 1)}><ChevronLeft /></button>
               Page {page} of {pages}
@@ -158,11 +162,11 @@ function PlanColumn({ id, name, page, turn, query, selected, choose, grouped, q,
   );
 }
 
-export default function Planner({ url, project, revision, sprint, editable, open, busy, updating, save }) {
+export default function Planner({ url, project, revision, sprint, backlogTotal, editable, open, busy, updating, save }) {
   const [params, change] = useSearchParams();
   const [grouped, groupByEpic] = useState(false);
   const [search, type] = useState('');
-  const [pages, setPages] = useState({});
+  const [requested, setPages] = useState({});
   const [selection, setSelection] = useState(null);
   const [mobileList, show] = useState('backlog');
   const dragRevision = useRef(null);
@@ -171,6 +175,16 @@ export default function Planner({ url, project, revision, sprint, editable, open
   const group = grouped ? 'epic' : undefined;
   const scope = { project, url, q, group, revision };
   const sprintId = sprint?._id;
+  // The summary and the list share one revision. A move by any editor
+  // can remove the last page. Clamp each lane before issuing its request
+  // and forget the obsolete cursor even if the list later grows again.
+  let pages = requested;
+  for (const [id, total] of [['backlog', backlogTotal], [sprintId, sprint?.total]]) {
+    if (!id || !pages[id]) continue;
+    const last = Math.max(1, Math.ceil(total / pageSize));
+    if (pages[id] > last) pages = { ...pages, [id]: last };
+  }
+  if (pages !== requested) setPages(pages);
   const backlog = useItems(scope, 'backlog', pages.backlog || 1);
   const planned = useItems(scope, sprintId, pages[sprintId] || 1);
   const selectionKey = JSON.stringify([revision, sprintId, group, q, pages]);
@@ -242,7 +256,7 @@ export default function Planner({ url, project, revision, sprint, editable, open
         <div className={'plan-lists' + (sprint ? ' showing-' + mobileList : '')}>
           {lists.map((list) => (
             <PlanColumn key={list.id} {...list} page={pages[list.id] || 1}
-              turn={(page) => setPages({ ...pages, [list.id]: page })}
+              turn={(page) => setPages(previous => ({ ...previous, [list.id]: page }))}
               plan={(items) => open('plan', items)}
               {...{ project, editable, inspect, grouped, q, selected, choose, locked, reorder }} />
           ))}

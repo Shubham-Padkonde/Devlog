@@ -213,13 +213,21 @@ test('mobile planning orders across pages and moves issues to a sprint without a
   await submit(page, 'Apply changes');
   await button(backlog, 'Next page').click();
   await expect(backlog.locator('.plan-link')).toHaveText([team.issue.title]);
+  // First-page navigation remains usable even before the tail becomes empty.
+  await button(backlog, 'First page').click();
+  await expect(backlog.locator('.plan-row')).toHaveCount(50);
+  await button(backlog, 'Next page').click();
+  await expect(backlog.locator('.plan-link')).toHaveText([team.issue.title]);
   await plan(backlog, team.issue.issueId).click();
   await modal.getByRole('combobox', { name: 'Destination' }).selectOption(sprint);
   await field(modal, 'Story points').fill('0');
   await field(modal, 'Effort (hours)').fill('0.25');
   await submit(page, 'Apply changes');
-  await button(backlog, 'First page').click();
+  // The summary now says there are only 50 issues. The former second
+  // page must recover automatically, without a click on an empty state.
   await expect(backlog.locator('.plan-row')).toHaveCount(50);
+  await expect(backlog.locator('.plan-link').first()).toHaveText('Account settings task 1');
+  await expect(button(backlog, 'Next page')).toHaveCount(0);
   await button(page, 'Sprint issues').click();
   await expect(region(page, 'Sprint issues')).toContainText('0 pts · 0.25 h');
   await fits(page);

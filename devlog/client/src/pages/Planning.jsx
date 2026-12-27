@@ -147,7 +147,7 @@ function PlanningView({ data, project, user, url, select, selected, refreshing }
             </p>
           )}
           <Planner
-            url={url} project={project} revision={projectRevision} sprint={current}
+            url={url} project={project} revision={projectRevision} sprint={current} backlogTotal={data.backlogTotal}
             editable={editable} open={open} save={save} busy={busy} updating={updating}
           />
         </>
