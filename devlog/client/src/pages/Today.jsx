@@ -1,10 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ArrowUpRight, CheckCheck, ClipboardPenLine, Eye, UserRound } from 'lucide-react';
 import { useWorkspace } from '../hooks/data';
-import useContinuation from '../hooks/useContinuation';
-import { api, cache, get, message } from '../utils/api';
+import useToday from '../hooks/useToday';
+import { api, cache, message } from '../utils/api';
 import { pathFor } from '../utils/config';
 import { describe, issueLink, nameOf, when } from '../utils/handoff';
 import { Failure, ProjectIcon, Skeleton } from '../components/Kit';
@@ -16,7 +15,7 @@ const fromToday = { fromToday: true };
 function Waiting({ item, project, user }) {
   const { issue, assigned, review, latest, blockers = [] } = item;
   return (
-    <article className="waiting-row">
+    <article className="waiting-row" data-project={project._id}>
       <span className={'reason-icon' + (review ? ' review' : '')}>
         {review ? <Eye size={19} /> : <UserRound size={18} />}
       </span>
@@ -36,7 +35,7 @@ function Waiting({ item, project, user }) {
         {blockers.map((card) => (
           <p key={card._id}>
             Blocked by{' '}
-            <Link to={issueLink(card)} state={fromToday}>
+            <Link data-source={issue._id + '-' + card._id} to={issueLink(card)} state={fromToday}>
               <span className="ticket">{card.issueId}</span> {card.title}
             </Link>
             {card.assignee && ' · ' + nameOf(project, card.assignee)}
@@ -52,7 +51,12 @@ function Waiting({ item, project, user }) {
           </small>
         )}
       </div>
-      <Link className={'btn' + (review ? ' tinted' : '')} to={issueLink(issue)} state={fromToday}>
+      <Link
+        className={'btn' + (review ? ' tinted' : '')}
+        data-source={issue._id}
+        to={issueLink(issue)}
+        state={fromToday}
+      >
         {review ? 'Review issue' : latest?.kind === 'issue.unblocked' && !blockers.length ? 'Resume work' : 'Open issue'} <ArrowUpRight size={15} />
       </Link>
     </article>
@@ -78,7 +82,7 @@ function CatchUp({ page, project, user }) {
   }
   const groups = Map.groupBy(page.events, (event) => event.issue?._id || 'project');
   return (
-    <article className="update-group">
+    <article className="update-group" data-project={project._id}>
       <header>
         <h3>
           <ProjectIcon icon={project.icon} />
@@ -91,11 +95,11 @@ function CatchUp({ page, project, user }) {
         return (
           <div className="update-line" key={key}>
             {issue ? (
-              <Link to={issueLink(issue)} state={fromToday}>
+              <Link data-source={issue._id} to={issueLink(issue)} state={fromToday}>
                 <span className="ticket">{issue.issueId}</span> {issue.title}
               </Link>
             ) : (
-              <Link to={pathFor(project)}>Project updates</Link>
+              <Link data-source={project._id} to={pathFor(project)}>Project updates</Link>
             )}
             {events.map((event) => (
               <div className="event" key={event._id}>
@@ -121,36 +125,11 @@ function CatchUp({ page, project, user }) {
 }
 
 export default function Today() {
-  const { user, projects, returnToTodayRef } = useWorkspace();
-  const { key } = useLocation();
-  const container = useRef(null);
+  const { user, projects } = useWorkspace();
+  const { today, queue, inbox, mentions, container, rememberPosition } = useToday();
   const pref = 'start:' + user._id;
   const [home, setHome] = useState(() => localStorage.getItem(pref) === '/today');
   const [projectId, prepare] = useState('');
-  const today = useQuery({
-    queryKey: ['today'],
-    queryFn: ({ signal }) => get('/today', {}, signal),
-    refetchOnMount: 'always',
-    gcTime: 0,
-  });
-  const queue = useContinuation('/today', today.data, 'waiting', 'waitingNext', 'cursor');
-  // Keep only layout information in the signed-in shell. A removed project
-  // must never leave issue names or stale links behind for a later visit.
-  function rememberPosition(e) {
-    const link = e.target.closest('a');
-    if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    const index = [...container.current.querySelectorAll('a')].indexOf(link);
-    returnToTodayRef.current = { key, index, y: window.scrollY };
-  }
-  useLayoutEffect(() => {
-    const saved = returnToTodayRef.current;
-    if (!container.current || !saved) return;
-    returnToTodayRef.current = null;
-    if (key !== saved.key) return;
-    const links = container.current.querySelectorAll('a');
-    (links[saved.index] || container.current).focus({ preventScroll: true });
-    window.scrollTo(0, saved.y);
-  }, [key, returnToTodayRef, today.isPending]);
   if (today.isPending) return <Skeleton />;
   if (!today.data) return <Failure retry={today.refetch} />;
   const byId = new Map(projects.map((p) => [p._id, p]));
@@ -186,8 +165,8 @@ export default function Today() {
           Updates may be out of date. Retry
         </button>
       )}
-      <section aria-label="Waiting on you">
-        <h2>
+      <section aria-label="Waiting on you" data-stream="waiting">
+        <h2 tabIndex={-1}>
           Waiting on you <span className="count">{total}</span>
         </h2>
         {waiting.length ? (
@@ -208,9 +187,9 @@ export default function Today() {
           </div>
         )}
       </section>
-      <Mentions />
-      <section aria-label="Since you left">
-        <h2>Since you left</h2>
+      <Mentions inbox={inbox} pages={mentions} />
+      <section aria-label="Since you left" data-stream="updates">
+        <h2 tabIndex={-1}>Since you left</h2>
         {updates.length ? (
           updates.map((page) => (
             <CatchUp key={page.project} page={page} project={byId.get(page.project)} user={user} />

@@ -22,6 +22,7 @@ export default function useContinuation(url, first, rows, next, param) {
   });
   return {
     items: [...(first?.[rows] || []), ...(query.data?.pages.flatMap((page) => page[rows]) || [])],
+    pageCount: 1 + (query.data?.pages.length || 0),
     more: !!cursor && (!query.data || query.hasNextPage),
     loading: query.isFetching,
     failed: query.isError,

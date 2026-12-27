@@ -113,18 +113,11 @@ export default function Discussion({ issue, busy, save, readOnly }) {
   );
 }
 
-export function Mentions() {
+export function Mentions({ inbox, pages }) {
   const { projects } = useWorkspace();
   const [busy, setBusy] = useState(false);
   const [error, report] = useState('');
   const url = '/issues/mentions';
-  const inbox = useQuery({
-    queryKey: ['today', 'mentions'],
-    queryFn: ({ signal }) => get(url, {}, signal),
-    refetchOnMount: 'always',
-    gcTime: 0,
-  });
-  const pages = useContinuation(url, inbox.data, 'items', 'next', 'cursor');
   const byId = new Map(projects.map((p) => [p._id, p]));
   const items = pages.items.filter((item) => byId.has(item.issue.project));
   const muted = projects.filter((p) => inbox.data?.muted.includes(p._id));
@@ -144,16 +137,16 @@ export function Mentions() {
     return <button className="notice" onClick={() => inbox.refetch()}>Could not load mentions. Retry</button>;
   if (!items.length && !muted.length && !error) return null;
   return (
-    <section aria-label="Mentions">
-      <h2>Mentions</h2>
+    <section aria-label="Mentions" data-stream="mentions">
+      <h2 tabIndex={-1}>Mentions</h2>
       {error && <p role="alert">{error}</p>}
       <div className="waiting-list">
         {items.map((item) => {
           const project = byId.get(item.issue.project);
           return (
-            <div className="mention-row" key={item._id}>
+            <div className="mention-row" data-project={project._id} key={item._id}>
               <div>
-                <Link to={issueLink(item.issue) + '&comment=' + item._id} state={{ fromToday: true }}>
+                <Link data-source={item._id} to={issueLink(item.issue) + '&comment=' + item._id} state={{ fromToday: true }}>
                   <span className="ticket">{item.issue.issueId}</span> {item.issue.title}
                 </Link>
                 <small>{nameOf(project, item.user)} mentioned you in {project.name} · {when(item.createdAt)}</small>
