@@ -2,7 +2,31 @@ const mongoose = require('mongoose');
 const { createHash } = require('node:crypto');
 const { z } = require('zod');
 const { Receipt } = require('./db');
+const Activity = require('../models/Activity');
+const Review = require('../models/Review');
+const Project = require('../models/Project');
 const { fail } = require('./access');
+
+// History and the receipt are part of the same commit as the domain change.
+// Removing content is the only operation that erases corresponding history.
+async function history({ project, events = [], deletedProject, deletedIssue }, actor, session) {
+  if (deletedProject || deletedIssue) {
+    const filter = { project: project._id };
+    if (deletedIssue) filter.issue = deletedIssue;
+    await Activity.deleteMany(filter, { session });
+    await Review.deleteMany(filter, { session });
+    return;
+  }
+  if (!events.length) return;
+  const at = new Date();
+  if (!project.historyStartedAt) {
+    await Project.updateOne({ _id: project._id }, { $set: { historyStartedAt: at } },
+      { session, timestamps: false });
+  }
+  await Activity.insertMany(events.map((event, sequence) => ({
+    ...event, project: project._id, revision: project.revision, sequence, actor, at,
+  })), { session });
+}
 
 // Store only an ID. A replay must still pass the current access policy.
 async function write(req, perform) {
@@ -27,7 +51,9 @@ async function write(req, perform) {
           const existing = await replay(session);
           if (existing) return existing;
         }
-        const { resource, project, removed, deletedProject } = await perform(session);
+        const mutation = await perform(session);
+        const { resource, project, removed, deletedProject } = mutation;
+        await history(mutation, req.user._id, session);
         if (receiptId) await Receipt.create([{ _id: receiptId, hash, resource }], { session });
         notice = { project, removed, deletedProject };
         return String(resource);

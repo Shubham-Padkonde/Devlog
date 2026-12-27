@@ -1,0 +1,135 @@
+const mongoose = require('mongoose');
+const { z } = require('zod');
+const Project = require('../models/Project');
+const Activity = require('../models/Activity');
+const Issue = require('../models/Issue');
+const Review = require('../models/Review');
+const { projectFor, id, fail } = require('../services/access');
+
+const pageSize = 20;
+const order = { revision: 1, sequence: 1 };
+const summary = { _id: 1, project: 1, title: 1, issueId: 1, status: 1 };
+const snapshot = (fn) => mongoose.connection.transaction(fn, { readConcern: { level: 'snapshot' } });
+
+// Resolve titles at read time. Never copy issue text or comments into history.
+const source = [
+  { $lookup: {
+    from: 'issues', localField: 'issue', foreignField: '_id', as: 'issue',
+    let: { project: '$project' },
+    pipeline: [
+      { $match: { $expr: { $eq: ['$project', '$$project'] } } },
+      { $project: summary },
+    ],
+  } },
+  { $unwind: { path: '$issue', preserveNullAndEmptyArrays: true } },
+];
+
+async function today(req, res) {
+  z.strictObject({}).parse(req.query);
+  const user = req.user._id;
+  const result = await snapshot(async (session) => {
+    // Each project's oldest unread page is bounded independently. One busy
+    // team cannot push another team's requests off the page.
+    const pages = await Project.aggregate([
+      { $match: { members: user } },
+      { $sort: { updatedAt: -1, _id: 1 } },
+      { $lookup: {
+        from: 'activities', localField: '_id', foreignField: 'project', as: 'events',
+        let: { seen: { $ifNull: ['$seenBy.' + user, { revision: -1, sequence: -1 }] } },
+        pipeline: [
+          { $match: { actor: { $ne: user }, $expr: { $or: [
+            { $gt: ['$revision', '$$seen.revision'] },
+            { $and: [
+              { $eq: ['$revision', '$$seen.revision'] },
+              { $gt: ['$sequence', '$$seen.sequence'] },
+            ] },
+          ] } } },
+          { $sort: order }, { $limit: pageSize + 1 }, ...source,
+        ],
+      } },
+      { $project: { revision: 1, historyStartedAt: 1, events: 1 } },
+    ]).session(session);
+    const projects = pages.map((p) => p._id);
+    const reviews = await Review.find({ project: { $in: projects }, reviewer: user, status: 'open' })
+      .session(session).lean();
+    const byIssue = new Map(reviews.map((r) => [String(r.issue), r]));
+    const issues = await Issue.aggregate([
+      { $match: {
+        project: { $in: projects },
+        $or: [
+          { assignee: user, status: { $ne: 'done' } },
+          { _id: { $in: reviews.map((r) => r.issue) } },
+        ],
+      } },
+      { $project: { ...summary, assignee: 1, updatedAt: 1 } },
+      { $lookup: {
+        from: 'activities', localField: '_id', foreignField: 'issue', as: 'latest',
+        let: { project: '$project' },
+        pipeline: [
+          { $match: { $expr: { $eq: ['$project', '$$project'] } } },
+          { $sort: { revision: -1, sequence: -1 } }, { $limit: 1 },
+        ],
+      } },
+    ]).session(session);
+    const waiting = issues.map(({ latest, assignee, ...issue }) => ({
+      issue,
+      assigned: issue.status !== 'done' && user.equals(assignee),
+      review: byIssue.get(String(issue._id)),
+      latest: latest[0],
+    })).sort((a, b) =>
+      Number(!!b.review) - Number(!!a.review) ||
+      (b.latest?.at ?? b.issue.updatedAt) - (a.latest?.at ?? a.issue.updatedAt) ||
+      a.issue.issueId.localeCompare(b.issue.issueId)
+    );
+    const updates = pages.filter((page) => page.events.length).map(({ _id, historyStartedAt, events }) => ({
+      project: _id, historyStartedAt, events: events.slice(0, pageSize), more: events.length > pageSize,
+    }));
+    return { revisions: Object.fromEntries(pages.map((p) => [p._id, p.revision])), waiting, updates };
+  });
+  res.json(result);
+}
+
+async function seen(req, res) {
+  const { eventId } = z.strictObject({ eventId: id }).parse(req.body);
+  const user = req.user._id;
+  await snapshot(async (session) => {
+    const project = await projectFor(req.user, req.params.id, false, session);
+    const event = await Activity.findOne({ _id: eventId, project: project._id, actor: { $ne: user } })
+      .select('revision sequence').session(session);
+    if (!event) fail(404, 'Update unavailable. Refresh Today.');
+    // MongoDB compares these ordered pairs by revision, then sequence. $max
+    // makes a retry or an older tab harmless. Never acknowledge "now".
+    await Project.updateOne({ _id: project._id, members: user }, {
+      $max: { ['seenBy.' + user]: { revision: event.revision, sequence: event.sequence } },
+    }, { session, timestamps: false });
+  });
+  req.io.to('user:' + user).emit('seen');
+  res.sendStatus(204);
+}
+
+async function handoff(req, res) {
+  const { hours } = z.strictObject({ hours: z.enum(['24', '168']).default('24') }).parse(req.query);
+  const result = await snapshot(async (session) => {
+    const project = await projectFor(req.user, req.params.id, false, session);
+    const to = new Date();
+    const from = new Date(to.getTime() - Number(hours) * 3600000);
+    // Reopened work is excluded. Completing it twice still produces one line.
+    const done = await Activity.distinct('issue', {
+      project: project._id, at: { $gte: from, $lte: to }, status: 'done',
+      kind: { $in: ['issue.created', 'issue.moved'] },
+    }).session(session);
+    const completed = await Issue.find({ project: project._id, _id: { $in: done }, status: 'done' })
+      .select(summary).sort('issueId').lean().session(session);
+    const reviews = await Review.aggregate([
+      { $match: { project: project._id, status: 'open' } },
+      { $sort: { createdAt: 1, _id: 1 } }, ...source,
+    ]).session(session);
+    return {
+      project: project._id, projectRevision: project.revision, historyStartedAt: project.historyStartedAt,
+      from, to, completed, reviews,
+    };
+  });
+  res.json(result);
+}
+
+module.exports = { today, seen, handoff };
