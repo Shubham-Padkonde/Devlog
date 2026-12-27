@@ -177,3 +177,51 @@ Started at [58f3a98](https://github.com/Shubham-Padkonde/Devlog/commit/58f3a9806
 - Assignee ID and Reporter ID distinguish two Alex Singh accounts. Historical aliases survive mixed native and Jira exports independently of relationship keys. Both repeated and absent source identities are reconciled without edits. Exports check the same parser as uploads, including multiline content, 100 versus 101 comments, 128 versus 129 columns, 8 MiB versus one extra byte, and the separate 64 MiB download cap.
 - The isolated [queued restore](../devlog/server/test/backup.test.js) recovered 2,048 native issues, 997 imported issues and 150 staged rows alongside comments, views, reviews and dependencies from 9,403,018 compressed bytes. The comparison preserved counts. The interrupted job resumed.
 - Before Milestone 4, 39 focused server tests, one dedicated archive test and five transfer browser tests passed. Lint and build passed.
+
+## Milestone 4 · Optional sprint planning and delivery · 27 December 2026
+
+Continued on `development/trustworthy-handoff` from the [verified 58f3a98 baseline](https://github.com/Shubham-Padkonde/Devlog/actions/runs/52081507427). No production access, release, merge or external pilot. Kanban remains the default. All evidence below uses disposable databases and fictional work.
+
+| Change | Verification |
+| --- | --- |
+| [Migration corrections](https://github.com/Shubham-Padkonde/Devlog/commit/70a4acbc1ea1c4cb6f47b6e2a6adb200aa9109bf) | The seven corrections in the preceding section remain covered, including concurrent admission and a real large-archive restore. |
+| [Planning and release transactions](https://github.com/Shubham-Padkonde/Devlog/commit/b5775814f108bf438b3712d41cc401023c0cf810) | [Planning tests](../devlog/server/test/planning.test.js) exercise two independent app instances, conflicting starts, identical closes, membership changes, imported history, workflow remapping, deletion, corrupted snapshots and a restored login. [Release tests](../devlog/server/test/releases.test.js) cover concurrent editing, ownership changes, external blockers and historical imports. |
+| [Planning and analytics UI](https://github.com/Shubham-Padkonde/Devlog/commit/30514782a2abbef0348985e70ad10a940658414d) | [Backlog and sprint controls](planning.md), [metric definitions and observation boundaries](delivery.md), [release progress and private notes](releases.md). Browser scenarios cover keyboard and pointer input, small screens, stale selections, revocation, different time zones, zoom, chart inspection, linked issues and notes. |
+| [Recovery and rollback](operations.md#sprint-and-release-storage) | Format 5 has fourteen collections. The legacy reader accepts formats 1–4. The [dedicated worker test](../devlog/server/test/backup.test.js) restored 9,414,406 compressed bytes locally. It recovered sprint and release links, closed the restored active sprint, compared a repeat upload and resumed the interrupted job. |
+
+### Acceptance evidence
+
+The project transaction saves the original issue keys, estimates, category and timing counters when a sprint starts. Later additions, removals, estimate changes, moves and deletions each record a separate fact. One project revision orders each change. A partial unique index also prevents two active sprints. Closing saves each remaining outcome before moving unfinished work to the selected destination. Retrying the same close returns the existing outcome. The issue's current title is separate from the measurements, so a deleted issue retains a count and key without retaining its text.
+
+| Committed | Added | Removed | Completed | Carried to next sprint |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 1 | 1 | 6 | 2 |
+
+The acceptance test compares totals, chart samples, velocity and issue histories after reopening a card, renaming and archiving columns, deleting a delivered issue and reconnecting to an encrypted restore. It also renames a column during the sprint. The [browser scenario](../devlog/server/e2e/planning.spec.js) verifies the actual next sprint and reload. [Analytics](../devlog/server/e2e/sprint-report.spec.js) verifies drilldowns, two sprints of velocity and viewer access. [Release coverage](../devlog/server/e2e/releases.spec.js) exercises a Kanban project without sprints.
+
+[Desktop backlog](planning/backlog.png) · [Mobile](planning/mobile.png) · [Closeout](planning/close.png) · [Burndown](planning/report.png) · [Burnup](planning/burnup.png) · [Cumulative flow](planning/flow-dark.png) · [Mobile report](planning/report-phone.png) · [Release](planning/release.png)
+
+### Verification and reproduction
+
+The final server run passed 123 tests and skipped the conditional worker test, which passed in the dedicated Redis and Database Tools job. Lint, production build, demo isolation and both mocked rollout branches passed. The local 56-case browser pass spanned an accessibility label change. It passed 54 and timed out on two older exact labels. A focused run also caught a stale bulk selection on the previous bundle. After rebuilding, all three planning cases passed together, including both label checks and the filter regression. This covers 56 distinct browser cases across runs. Use the [development branch Actions log](https://github.com/Shubham-Padkonde/Devlog/actions/workflows/ci.yml?query=branch%3Adevelopment%2Ftrustworthy-handoff+event%3Apush) to verify the clean checkout for this revision. The server and browser tests are defined in [CI](../.github/workflows/ci.yml).
+
+An isolated axe-core 4.14.1 check reported zero violations in the rechecked planning, mobile, completion dialog and closed report views, and in six scoped chart views including dark mode and 200% CSS zoom. A wrapped two-digit tick and an estimate button missing its visible value from its accessible name were corrected.
+
+### Local measurements
+
+Run `node --test test/planning-load.test.js` from `devlog/server` with Node 24. The [load fixture](../devlog/server/test/planning-load.test.js) uses a single MongoDB 8.0.12 replica-set member, two application instances and ten signed-in users. The same initial position received ten concurrent requests. One won, nine returned a conflict, and a fresh read allowed a retry. The following numbers are local HTTP measurements on shared hardware. Timing varies with competing tests and includes no public network or production traffic.
+
+| Operation | Observed |
+| --- | --- |
+| Enable planning for 10,000 issues including 50 Done | 761 ms |
+| Read 50 pages of 50 issues in five waves of ten | p50 134 ms, p95 237 ms. The concurrent full suite measured 352 ms and 443 ms. |
+| Fill a 1,000-issue sprint with twenty bulk operations | Issue 1,001 rejected. Start 964 ms, close with 1,000 carried over 1,075 ms, report 287 ms and 500,502 JSON bytes. |
+| Release scope with 10,000 linked cards | Single reads of 186 ms for the summary, 540 ms for page 200 and 692 ms for literal search. Notes with 9,999 historical imports and one native issue took 511 ms. |
+
+Before the index change, the isolated 50-page fixture measured p50 361 ms and p95 602 ms. MongoDB examined 10,000 documents to count the backlog. The revised compound index includes the two fields used to identify open issues. The count examined zero documents and 10,000 index keys. The normal page query selects ordered IDs and counts in one pass, then loads the requested issues. Grouping by epic still traverses the matching issue hierarchy before pagination. These runs are indicative and do not establish a production latency guarantee.
+
+### Limits and next acceptance
+
+The UI shows 50 planning or release issues at a time. A sprint holds up to 1,000 issues. Capacity is advisory and team-wide. Charts show at most 120 interior samples, and velocity covers the latest 12 completed sprints at the observation. Full facts for the selected sprint are loaded together. Measure very long sprints and high turnover separately. Release notes are private drafts. Epic children are scoped explicitly. No work before observation is invented. Accessibility checks are automated smoke tests. Manual assistive technology and production load verification remain open.
+
+The next milestone starts with explicit GitHub pull request links. Verify exact issue-key matching, repository authorization, private metadata isolation, disconnection, expired credentials, duplicate and reordered deliveries and recovery from provider outages against a local fictional provider. Show an opt-in rule preview and execution history with bounded retries, permission rechecks and an off switch. A merge alone must never mark work deployed. Core flows must continue to work without external keys. No live provider work has started.
