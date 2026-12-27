@@ -1,4 +1,5 @@
-import { useRef, useEffect, useState } from 'react';
+import { available } from '../utils/shortcuts';
+import { useRef, useEffect, useLayoutEffect, useState } from 'react';
 import {
   Box,
   Layers,
@@ -117,11 +118,16 @@ export function Tag({ value }) {
 }
 export function Modal({ label, close, children, drawer = false, busy = false }) {
   const ref = useRef(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = ref.current;
+    const previous = document.activeElement;
     node.showModal();
     node.querySelector('[data-focus]')?.focus();
-    return () => node.close();
+    return () => {
+      node.close();
+      if (previous?.isConnected && previous !== document.body && document.activeElement === document.body)
+        previous.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog
@@ -153,11 +159,7 @@ export function SearchField({ value, set, placeholder = 'Search issues', email =
   const ref = useRef(null);
   useEffect(() => {
     function focus(e) {
-      if (
-        e.key === '/' &&
-        !e.target.closest('input,textarea,select,dialog') &&
-        !document.querySelector('dialog[open]')
-      ) {
+      if (e.key === '/' && !e.shiftKey && available(e, true)) {
         e.preventDefault();
         ref.current?.focus();
       }

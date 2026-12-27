@@ -497,7 +497,7 @@ export default function Board({ mine = false }) {
         <IssueDrawer
           key={params.get('issue') + String(canEdit(project, user))}
           id={params.get('issue')}
-          close={() => (state?.fromToday ? go(-1) : drawer(null))}
+          close={() => (state?.fromToday || state?.fromInbox ? go(-1) : drawer(null))}
         />
       )}
     </>

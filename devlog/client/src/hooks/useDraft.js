@@ -44,8 +44,18 @@ function equal(a, b) {
     a.length === b.length && a.every((item, i) => b[i] === item));
 }
 
-export function useDraft(server) {
-  const [changes, setChanges] = useState({});
+export function useDraft(server, retained) {
+  const [changes, show] = useState(() => retained?.store.get(retained.id)?.changes || {});
+  function setChanges(next) {
+    // Only explicitly edited fields live in the authenticated shell's memory.
+    // Never persist titles, descriptions or conflict originals to web storage.
+    if (retained) {
+      const { store, id, project } = retained;
+      if (Object.keys(next).length) store.set(id, { project, changes: next });
+      else store.delete(id);
+    }
+    show(next);
+  }
   const values = { ...server };
   const patch = {};
   const conflicts = [];
@@ -73,6 +83,7 @@ export function useDraft(server) {
     change,
     conflicts,
     resolve,
+    dirty: Object.keys(patch).length > 0,
     canSave: Object.keys(patch).length > 0 && !conflicts.length,
     reset: () => setChanges({}),
   };

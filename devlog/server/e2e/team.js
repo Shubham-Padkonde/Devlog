@@ -23,7 +23,9 @@ async function live(page) {
 module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', options = {}, { processImports, github, isolateApp = false } = {}) {
   let repl, app, provider;
   async function listen() {
-    app = await require('../app').createApp({ redisUrl: '', processImports, github: provider?.github });
+    app = await require('../app').createApp({
+      redisUrl: '', processImports, github: provider?.github, clientDir: process.env.DEVLOG_E2E_DIST,
+    });
     await new Promise((resolve) => app.server.listen(port, '127.0.0.1', resolve));
   }
   const test = base.extend({

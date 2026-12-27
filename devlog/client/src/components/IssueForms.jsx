@@ -4,6 +4,7 @@ import { Link2, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useDraft, useDraftSave } from '../hooks/useDraft';
 import { when } from '../utils/handoff';
+import { useRecentIssue } from '../hooks/useToday';
 import { useWorkspace } from '../hooks/data';
 import Relations from './Relations';
 import { columns, labelsOf, tags } from '../utils/workflow';
@@ -124,8 +125,20 @@ function Fields({ draft, update, members, project, create }) {
     </>
   );
 }
+function DraftStatus({ busy }) {
+  const { connection } = useWorkspace();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) return;
+    const timeout = setTimeout(() => setSlow(true), 2500);
+    return () => { clearTimeout(timeout); setSlow(false); };
+  }, [busy]);
+  if (connection === 'Offline') return <p role="status">Offline. Keep editing in this tab and reconnect to save.</p>;
+  return busy && slow ? <p role="status">Still waiting for confirmation. Please keep this tab open.</p> : null;
+}
+
 export function CreateIssue({ initial, close }) {
-  const { projects: all, user } = useWorkspace();
+  const { projects: all, user, drafts, recentKey } = useWorkspace();
   const projects = all.filter((p) => canEdit(p, user));
   const [projectId, select] = useState(initial.p?._id || projects[0]?._id);
   const project = projects.find((p) => p._id === projectId);
@@ -133,30 +146,45 @@ export function CreateIssue({ initial, close }) {
     columns(p).find((c) => c.id === key)?.id ||
     columns(p).find((c) => c.category === 'backlog')?.id ||
     columns(p).find((c) => c.category !== 'done')?.id || '';
-  const [draft, update] = useState({
-    priority: 'medium',
-    type: 'Task',
-    status: firstStatus(project, initial.status),
-    title: '',
-  });
+  function read(p, status) {
+    const previous = drafts.create.get(p?._id);
+    return previous ? { ...previous, restored: true } : {
+      draft: { priority: 'medium', type: 'Task', status: firstStatus(p, status), title: '' },
+      send: requestKey(),
+    };
+  }
+  const [entry, show] = useState(() => read(project, initial.status));
+  const { draft, send, restored } = entry;
+  function update(name, value) {
+    const next = { ...entry, draft: { ...draft, [name]: value } };
+    drafts.create.set(projectId, next);
+    show(next);
+  }
   const [busy, save] = useDraftSave(close);
   const [error, report] = useState('');
-  const [send] = useState(requestKey);
   useEffect(() => {
     if (!project) close();
   }, [project, close]);
   if (!project) return null;
   function submit(e) {
     e.preventDefault();
+    if (!navigator.onLine) return report('Offline. Your draft is here. Reconnect, then choose Create issue again.');
     if (!draft.status) return report('Choose a status or ask the owner to add an open column in Workflow.');
-    if (draft.assignee && !project.members.some((m) => m._id === draft.assignee))
+    if (!columns(project).some(c => c.id === draft.status))
+      return report('The workflow changed. Select a current status in Details.');
+    if (draft.assignee && !canEdit(project, draft.assignee))
       return report('Choose a current project member.');
     if (!draft.title.trim()) return report('A title is required.');
     report('');
     save(
-      () => send('post', '/issues', { ...draft, projectId, assignee: draft.assignee || null }),
-      (saved) => {
+      async () => {
+        const saved = await send('post', '/issues', { ...draft, projectId, assignee: draft.assignee || null });
         if (!saved?._id) throw Error();
+        if (drafts.create.get(projectId)?.draft === draft) drafts.create.delete(projectId);
+        return saved;
+      },
+      (saved) => {
+        localStorage.setItem(recentKey, projectId);
         close();
         toast.success(
           <a href={pathFor(project) + '?issue=' + saved._id}>{saved.issueId} created · Open issue</a>
@@ -174,13 +202,10 @@ export function CreateIssue({ initial, close }) {
             <select
               value={projectId}
               onChange={(e) => {
-                select(e.target.value);
-                update({
-                  ...draft,
-                  assignee: null,
-                  labels: [],
-                  status: firstStatus(projects.find((p) => p._id === e.target.value)),
-                });
+                const next = projects.find(p => p._id === e.target.value);
+                select(next._id);
+                report('');
+                show(read(next));
               }}
             >
               {projects.map((p) => (
@@ -195,14 +220,17 @@ export function CreateIssue({ initial, close }) {
           )}
           <Fields
             draft={draft}
-            update={(name, value) => update({ ...draft, [name]: value })}
+            update={update}
             project={project}
             members={project.members.filter((m) => canEdit(project, m))}
             create
           />
+          {restored && <p className="draft-note" role="status">Draft restored for this project.</p>}
+          <small>Close or press Esc to keep a draft in this tab. Cancel discards it.</small>
+          <DraftStatus busy={busy} />
           {error && <p role="alert">{error}</p>}
           <div className="actions">
-            <button className="btn" type="button" onClick={close}>
+            <button className="btn" type="button" onClick={() => { drafts.create.delete(projectId); close(); }}>
               Cancel
             </button>
             <button className="btn primary" disabled={busy || !project}>
@@ -216,7 +244,7 @@ export function CreateIssue({ initial, close }) {
 }
 
 export function IssueDrawer({ id, close }) {
-  const { project, user } = useWorkspace();
+  const { project, user, drafts } = useWorkspace();
   const viewer = !canEdit(project, user);
   const url = '/issues/' + id;
   const detail = useQuery({
@@ -227,12 +255,15 @@ export function IssueDrawer({ id, close }) {
     gcTime: 0,
   });
   const issue = detail.data;
+  useRecentIssue(issue, detail.isSuccess && !detail.isFetching && issue?.project === project._id);
   useEffect(() => {
-    if (issue && [403, 404].includes(detail.error?.response?.status)) {
+    if ([403, 404].includes(detail.error?.response?.status)) {
+      drafts.edit.delete(id);
+      if (!issue) return;
       toast.error('This issue is no longer available.');
       close();
     }
-  }, [close, issue, detail.error]);
+  }, [close, issue, detail.error, drafts, id]);
   const [editing, setEditing] = useState(false);
   const [development, expand] = useState(false);
   const editor = useDraft({
@@ -243,7 +274,7 @@ export function IssueDrawer({ id, close }) {
     labels: issue ? tags(issue) : [],
     type: issue?.type || 'Task',
     assignee: issue?.assignee?._id || null,
-  });
+  }, viewer ? undefined : { store: drafts.edit, id, project: project._id });
   const [copy, setCopy] = useState(false);
   const [deleting, confirm] = useState(null);
   const [busy, run] = useDraftSave();
@@ -284,11 +315,10 @@ export function IssueDrawer({ id, close }) {
   function edit() {
     confirm(null);
     report('');
-    editor.reset();
     setEditing(true);
   }
   const invalidAssignee =
-    editor.values.assignee && !project.members.some((m) => m._id === editor.values.assignee);
+    editor.values.assignee && !canEdit(project, editor.values.assignee);
   function finish() {
     editor.reset();
     setEditing(false);
@@ -299,6 +329,7 @@ export function IssueDrawer({ id, close }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (!navigator.onLine) return report('Offline. Your edit is here. Reconnect, review any conflicts and choose Save changes again.');
             if (editor.canSave && !busy && !invalidAssignee)
               save('put', url, { ...editor.patch, expectedVersion: issue.__v }, finish);
           }}
@@ -310,6 +341,9 @@ export function IssueDrawer({ id, close }) {
               project={project}
               members={project.members.filter((m) => canEdit(project, m))}
             />
+            <DraftStatus busy={busy} />
+            {editor.dirty && <small>Close to keep this edit in this tab. Cancel discards it.</small>}
+            {!editor.dirty && error && <p role="status">Your fields already match the latest server copy.</p>}
             <Conflicts editor={editor} members={project.members} />
             {invalidAssignee && <p role="alert">This member left the project. Choose another assignee.</p>}
           </fieldset>
@@ -333,6 +367,7 @@ export function IssueDrawer({ id, close }) {
       ) : (
         <>
           <h1>{issue.title}</h1>
+          {editor.dirty && !viewer && <p role="status">You have an unsaved draft. Choose Edit to resume.</p>}
           <div className="issue-actions">
             {!viewer && (
               <button className="btn" disabled={busy} onClick={edit}>

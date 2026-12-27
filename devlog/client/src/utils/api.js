@@ -8,7 +8,7 @@ export const cache = new QueryClient({
 const revisions = new Map();
 const workspace = {
   predicate: (q) =>
-    ['dashboard', 'issues', 'detail', 'today', 'handoff', 'views', 'discovery', 'invitations'].includes(q.queryKey[0]),
+    ['dashboard', 'issues', 'detail', 'today', 'handoff', 'views', 'discovery', 'invitations', 'inbox'].includes(q.queryKey[0]),
 };
 export const api = axios.create({
   baseURL: '/api',
@@ -16,6 +16,12 @@ export const api = axios.create({
   timeout: 15000,
   headers: { 'X-DevLog': '1' },
 });
+
+// A random invalidation marker contains no identities, credentials or draft text.
+export const sessionMarker = 'devlog:session';
+export function sessionChanged() {
+  localStorage.setItem(sessionMarker, crypto.randomUUID());
+}
 
 export function clearPrivateQueries() {
   revisions.clear();
@@ -29,7 +35,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && !error.config.url.startsWith('/auth/')) {
       cache.cancelQueries({ queryKey: ['session'] });
       clearPrivateQueries();
-      cache.setQueryData(['session'], { user: null });
+      cache.setQueryData(['session'], { user: null, expired: true });
     }
     return Promise.reject(error);
   }
@@ -37,9 +43,16 @@ api.interceptors.response.use(
 
 export const message = (error) =>
   error?.response?.data?.message ||
-  (error.code === 'ECONNABORTED'
+  (!navigator.onLine ? 'Offline. Reconnect and try again.' : error.code === 'ECONNABORTED'
     ? 'The server took too long. Please retry.'
     : 'Could not connect. Please try again.');
+
+export function updateInbox() {
+  const filter = { queryKey: ['inbox'] };
+  cache.cancelQueries(filter);
+  cache.removeQueries({ ...filter, type: 'inactive' });
+  return cache.invalidateQueries(filter);
+}
 
 export function refresh() {
   // Cancel initial loads too. An older HTTP response must not win after a newer event.
@@ -52,13 +65,13 @@ function forgetProject(id) {
   toast.remove();
   cache.removeQueries({
     predicate: (q) =>
-      ['issues', 'detail', 'comment', 'candidates', 'handoff'].includes(q.queryKey[0]) && q.queryKey[1] === id,
+      ['issues', 'detail', 'comment', 'candidates', 'handoff', 'command'].includes(q.queryKey[0]) && q.queryKey[1] === id,
   });
   // Cross-project lists, mentions and extra pages can still reference the
   // former project. Drop all their results even if the refetch fails.
   cache.resetQueries({
     predicate: (q) =>
-      ['today', 'views', 'discovery', 'invitations', 'continuation'].includes(q.queryKey[0]) ||
+      ['today', 'views', 'discovery', 'invitations', 'inbox', 'continuation'].includes(q.queryKey[0]) ||
       (q.queryKey[0] === 'issues' && !q.queryKey[1]),
   });
 }
@@ -176,12 +189,13 @@ export async function session({ signal }) {
     return current;
   } catch (error) {
     if (error.response?.status !== 401) throw error;
+    const expired = !!cache.getQueryData(['session'])?.user;
     clearPrivateQueries();
     const demo = import.meta.env.MODE === 'demo' && error.response.headers['x-devlog-demo'] === '1';
     if (demo && !sessionStorage.getItem('signedOut')) {
       const { data } = await api.post('/demo', {}, { signal });
       return { ...data, demo };
     }
-    return { user: null, demo };
+    return { user: null, demo, expired };
   }
 }

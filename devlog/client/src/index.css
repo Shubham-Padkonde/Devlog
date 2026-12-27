@@ -549,6 +549,7 @@ footer small {
   height: 36px;
   padding: 0 10px 0 12px;
 }
+.create-key::after { content: 'C'; }
 .primary kbd {
   border-color: #ffffff44;
   background: #ffffff11;
@@ -1835,3 +1836,60 @@ select {
 }
 .issue-development summary::marker { color: var(--active); }
 .issue-development[open] summary { margin-bottom: 6px; }
+
+/* Shared workspace controls. Keep navigation reachable at narrow widths
+   and when the browser magnifies desktop pages. */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 12px;
+  z-index: 11;
+  padding: 12px 18px;
+  background: var(--surface);
+  color: var(--active);
+  border-radius: 8px;
+  transform: translateY(-170%);
+}
+.skip-link:focus { transform: translateY(0); }
+:focus-visible { outline-color: var(--active); }
+.page:focus { outline-offset: -3px; }
+.shortcut-setting, .command-back {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.shortcut-setting input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--active); }
+.draft-note, .connection-note {
+  font-size: 13px;
+  color: var(--active);
+  background: var(--tint);
+  padding: 10px 14px;
+  border-radius: 8px;
+}
+.connection-note { border-radius: 0; padding-inline: var(--gutter); }
+.dialog-body small { line-height: 1.5; }
+.modal .command-list { grid-template-columns: minmax(0, 1fr); }
+.modal .command-list span { min-width: 0; overflow-wrap: anywhere; }
+.dialog-body form, .dialog-body > * { min-width: 0; }
+@media (max-width: 900px) {
+  .menu-open aside { width: min(90vw, 280px); }
+  body:has(.menu-open) { overflow: hidden; }
+  .menu-open :is(nav a, nav button, .icon-btn), .topbar > button, .dialog-header .icon-btn { min-height: 40px; }
+  .menu-open .side-label { height: 40px; margin-block: 10px 4px; }
+  .side-label .icon-btn { min-width: 40px; }
+  .modal .btn, .drawer .btn, .issue-details summary { min-height: 38px; }
+  .modal .dialog-body { padding: 18px; }
+}
+@media (max-width: 460px) {
+  .topbar { gap: 7px; padding-inline: 10px; }
+  .topbar > small { max-width: 58px; font-size: 11px; }
+  .topbar > .btn { padding-inline: 8px; }
+  .topbar > .icon-btn { margin-left: 0; }
+  .dialog-body .field-grid { grid-template-columns: minmax(0, 1fr); }
+  .dialog-body .actions { flex-wrap: wrap; }
+}
+@media (max-height: 470px) {
+  .shell aside { overflow-y: auto; }
+  .side-content { min-height: 150px; }
+}

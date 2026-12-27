@@ -1,0 +1,38 @@
+.directory > .get-started,
+.directory > .getting-started { margin-block: 20px; }
+.get-started .join-hint { margin-top: 6px; font-size: 13px; }
+.join-hint a,
+.getting-started p a,
+.guide-toggle {
+  color: var(--active);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 550;
+}
+.guide-toggle { min-height: 38px; margin-block: 5px; font-size: 13px; }
+.getting-started { max-width: 860px; padding: 3px 0; }
+.getting-started header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.getting-started header select { max-width: min(260px, 100%); }
+.getting-started header .icon-btn { margin-left: auto; }
+.getting-started ol { list-style: none; margin: 7px 0 0; padding: 0; }
+.getting-started li {
+  display: grid;
+  align-items: start;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  border-top: 1px solid var(--line);
+  padding-block: 14px;
+}
+.getting-started li > svg { margin-top: 2px; color: var(--active); }
+.getting-started li > .btn { align-self: center; }
+.getting-started li p,
+.project-planning p { color: var(--sub); font-size: 13px; margin-top: 3px; }
+.project-planning label { display: flex; gap: 9px; align-items: center; min-height: 32px; color: var(--ink); }
+.project-planning input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--primary); }
+@media (max-width: 570px) {
+  .getting-started li { grid-template-columns: auto minmax(0, 1fr); }
+  .getting-started li > .btn { grid-column: 2; justify-self: start; }
+  .get-started .actions .btn,
+  .getting-started li > .btn { min-height: 42px; }
+  .getting-started header select { order: 3; max-width: none; }
+}

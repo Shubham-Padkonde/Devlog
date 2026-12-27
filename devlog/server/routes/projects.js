@@ -28,7 +28,9 @@ router.get('/:id', async (req, res) => {
   res.json(await populate(await projectFor(req.user, req.params.id)));
 });
 router.post('/', async (req, res) => {
-  const input = schema.parse(req.body);
+  // New projects have no issues to rank. Subsequent changes still use
+  // the planning endpoint and its revision and active-sprint checks.
+  const input = schema.extend({ planning: z.boolean().optional() }).parse(req.body);
   const resource = await write(req, async (session) => {
     const [project] = await Project.create(
       [{ ...input, createdBy: req.user._id, members: [req.user._id] }],

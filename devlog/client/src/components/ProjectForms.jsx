@@ -11,6 +11,7 @@ export function ProjectForm({ project, close, saved, deleting, deleted }) {
     icon: project?.icon || 'layers',
   });
   const { values, change } = editor;
+  const [planning, setPlanning] = useState(false);
   // Socket refresh can make the patch look clean before a lost HTTP reply.
   // Replay that exact request only while the saved fields still match.
   const [unconfirmed, remember] = useState(null);
@@ -43,7 +44,7 @@ export function ProjectForm({ project, close, saved, deleting, deleted }) {
       () =>
         project
           ? send('put', '/projects/' + project._id, { ...edit.patch, expectedRevision: edit.revision })
-          : send('post', '/projects', values),
+          : send('post', '/projects', { ...values, planning }),
       saved,
       (err) => {
         remember(project && (!err.response || err.response.status >= 500) ? edit : null);
@@ -141,6 +142,20 @@ export function ProjectForm({ project, close, saved, deleting, deleted }) {
               </button>
             ))}
           </div>
+          {!project && (
+            <div className="project-planning">
+              <label>
+                <input type="checkbox" checked={planning} onChange={(event) => setPlanning(event.target.checked)}
+                  aria-describedby="planning-choice" />
+                Use sprint planning
+              </label>
+              <p id="planning-choice">
+                {planning
+                  ? 'Group issues into sprints, short periods of work with a shared goal. Your board stays available.'
+                  : 'Start with a Kanban board. Move issues between columns as work progresses. You can enable sprints later.'}
+              </p>
+            </div>
+          )}
           <Conflicts editor={editor} />
           {error && <p role="alert">{error}</p>}
           <div className="actions">

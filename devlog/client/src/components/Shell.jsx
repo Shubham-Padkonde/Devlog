@@ -1,9 +1,10 @@
 import CommandSearch from './CommandSearch';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useMatch } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import {
+  Inbox,
   LayoutDashboard,
   CalendarCheck,
   CircleDot,
@@ -21,7 +22,8 @@ import {
   Menu,
 } from 'lucide-react';
 import { Workspace, useLive } from '../hooks/data';
-import { api, get, cache, clearPrivateQueries, revoke } from '../utils/api';
+import { available } from '../utils/shortcuts';
+import { api, get, cache, clearPrivateQueries, revoke, sessionChanged } from '../utils/api';
 import { canEdit, pathFor } from '../utils/config';
 import { Avatar, ProjectIcon, Logo, Failure, Skeleton, Modal } from './Kit';
 import { ProjectForm } from './ProjectForms';
@@ -31,6 +33,7 @@ import { CreateIssue } from './IssueForms';
 
 const routes = [
   ['/today', CalendarCheck, 'Today'],
+  ['/inbox', Inbox, 'Inbox'],
   ['/dashboard', LayoutDashboard, 'Dashboard'],
   ['/my-issues', CircleDot, 'My issues'],
   ['/projects', Folders, 'Projects'],
@@ -49,6 +52,21 @@ export default function Shell({ user, toggle, dark }) {
   const [stars, setStars] = useState(() => JSON.parse(localStorage.getItem(pref) || '[]'));
   const connection = useLive();
   const returnToTodayRef = useRef(null);
+  const returnToInboxRef = useRef(null);
+  const recentIssues = useRef([]);
+  const openMenu = useRef(null);
+  const closeMenu = useRef(null);
+  const content = useRef(null);
+  const shortcutsKey = 'shortcuts:' + user._id;
+  const [shortcuts, setShortcuts] = useState(() => localStorage.getItem(shortcutsKey) !== 'off');
+  const [drafts] = useState(() => ({ create: new Map(), edit: new Map() }));
+  const recentKey = 'lastProject:' + user._id;
+  useLayoutEffect(() => {
+    if (!menu) return;
+    closeMenu.current?.focus();
+    const opener = openMenu.current;
+    return () => opener?.focus({ preventScroll: true });
+  }, [menu]);
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 901px)');
     const dismiss = (event) => {
@@ -67,7 +85,22 @@ export default function Shell({ user, toggle, dark }) {
     refetchInterval: 30000,
     gcTime: 0,
   });
+  const count = useQuery({
+    queryKey: ['inbox', 'count'],
+    queryFn: ({ signal }) => get('/inbox/count', {}, signal),
+    gcTime: 0,
+  });
+  const unread = count.data?.unread;
   const projects = dashboard.data?.projects;
+  useLayoutEffect(() => {
+    if (!projects) return;
+    const active = new Set(projects.map(p => p._id));
+    const editable = new Set(projects.filter(p => canEdit(p, user)).map(p => p._id));
+    if (!editable.has(localStorage.getItem(recentKey))) localStorage.removeItem(recentKey);
+    recentIssues.current = recentIssues.current.filter(entry => active.has(entry.project));
+    for (const id of drafts.create.keys()) if (!editable.has(id)) drafts.create.delete(id);
+    for (const [id, entry] of drafts.edit) if (!editable.has(entry.project)) drafts.edit.delete(id);
+  }, [projects, user, drafts, recentKey]);
   const project = projects?.find((p) => p._id === projectId);
   const title = pathname === '/imports' ? 'Jira CSV' : routes.find((r) => r[0] === pathname)?.[2] || project?.name || 'DevLog';
   useEffect(() => {
@@ -79,8 +112,10 @@ export default function Shell({ user, toggle, dark }) {
     setStars(updated);
     localStorage.setItem(pref, JSON.stringify(updated));
   }
-  const editable = project || projects?.find((p) => canEdit(p, user));
-  const canCreate = !projects?.length || canEdit(editable, user);
+  const preferred = localStorage.getItem(recentKey);
+  const editable = canEdit(project, user) ? project :
+    projects?.find(p => p._id === preferred && canEdit(p, user)) || projects?.find(p => canEdit(p, user));
+  const canCreate = !projects?.length || !!editable;
   function create(status = 'backlog', p = editable) {
     if (!projects.length) open({ type: 'project', thenIssue: true });
     else if (canEdit(p, user)) open({ type: 'issue', status, p });
@@ -88,15 +123,7 @@ export default function Shell({ user, toggle, dark }) {
   useEffect(() => {
     function keys(e) {
       if (e.key === 'Escape') setMenu(false);
-      if (
-        !projects ||
-        e.ctrlKey ||
-        e.altKey ||
-        e.metaKey ||
-        e.target.closest('textarea,input,select,dialog') ||
-        document.querySelector('dialog[open]')
-      )
-        return;
+      if (!projects || !available(e, true)) return;
       if (e.key === 'c' && canCreate) {
         e.preventDefault();
         open(projects.length ? { type: 'issue', p: editable } : { type: 'project', thenIssue: true });
@@ -120,11 +147,14 @@ export default function Shell({ user, toggle, dark }) {
       }
     }
     clearPrivateQueries();
+    sessionChanged();
     go('/login', { replace: true });
     cache.resetQueries({ queryKey: ['session'] });
   }
   if (signingOut)
     return <Failure message={signingOut} retry={signingOut.includes('unconfirmed') ? logout : null} />;
+  if (dashboard.isPending && dashboard.fetchStatus === 'paused')
+    return <Failure message="Offline. Reconnect to load the workspace." retry={dashboard.refetch} />;
   if (dashboard.isPending) return <Skeleton />;
   if (dashboard.isError && !projects) return <Failure retry={dashboard.refetch} />;
   if (pathname === '/') {
@@ -136,13 +166,15 @@ export default function Shell({ user, toggle, dark }) {
     .sort((a, b) => Number(stars.includes(b._id)) - Number(stars.includes(a._id)));
   const target = projects.find((p) => p._id === dialog?.p?._id);
   const close = () => open(null);
-  const workspace = { user, invitations, projects, project, create, canCreate, open, star, stars, returnToTodayRef };
+  const workspace = { user, invitations, projects, project, create, canCreate, open, star, stars, returnToTodayRef,
+    returnToInboxRef, recentIssues, recentKey, drafts, connection };
   return (
     <Workspace.Provider value={workspace}>
-      <div className={'shell ' + (collapsed ? 'collapsed ' : '') + (menu ? 'menu-open' : '')}>
-        {menu && <button className="scrim" onClick={() => setMenu(false)} aria-label="Dismiss menu" />}
+      <div data-shortcuts={shortcuts ? 'on' : 'off'} className={'shell ' + (collapsed ? 'collapsed ' : '') + (menu ? 'menu-open' : '')}>
+        <button className="skip-link" hidden={menu} onClick={() => content.current?.focus()}>Skip to content</button>
+        {menu && <button tabIndex={-1} className="scrim" onClick={() => setMenu(false)} aria-label="Dismiss menu" />}
         <aside
-          aria-label="Sidebar"
+          aria-label="Sidebar" id="workspace-sidebar"
           onClick={(e) => {
             if (e.target.closest('a,button')) setMenu(false);
           }}
@@ -151,7 +183,7 @@ export default function Shell({ user, toggle, dark }) {
             <Link to="/">
               <Logo />
             </Link>
-            <button className="icon-btn mobile" aria-label="Close menu" onClick={() => setMenu(false)}>
+            <button ref={closeMenu} className="icon-btn mobile" aria-label="Close menu" onClick={() => setMenu(false)}>
               <X />
             </button>
           </div>
@@ -159,9 +191,17 @@ export default function Shell({ user, toggle, dark }) {
             <div className="side-label">Workspace</div>
             <nav aria-label="Workspace">
               {routes.map(([to, Icon, label]) => (
-                <NavLink end to={to} key={to}>
+                <NavLink end to={to} key={to} aria-describedby={to === '/inbox' ? 'inbox-state' : undefined}>
                   <Icon />
                   {label}
+                  {to === '/inbox' && (
+                    <>
+                      <span className="sr-only" aria-hidden="true" id="inbox-state">
+                        {unread == null ? 'Checking unread notifications' : unread + ' unread notifications'}
+                      </span>
+                      {!!unread && <span aria-hidden="true" className="count inbox-count">{unread}</span>}
+                    </>
+                  )}
                   {to === '/my-issues' && <span className="count">{dashboard.data.mine}</span>}
                   {to === '/team' && !!invitations.data?.length && (
                     <span aria-label="Pending invitations" className="count">{invitations.data.length}</span>
@@ -224,13 +264,13 @@ export default function Shell({ user, toggle, dark }) {
         <main className="workspace" inert={menu}>
           <header className="topbar">
             <button
-              aria-label="Toggle sidebar"
+              aria-label="Toggle sidebar" aria-controls="workspace-sidebar" aria-expanded={!collapsed}
               className="icon-btn desktop"
               onClick={() => setCollapsed(!collapsed)}
             >
               <PanelLeft />
             </button>
-            <button aria-label="Open menu" className="icon-btn mobile" onClick={() => setMenu(true)}>
+            <button ref={openMenu} aria-controls="workspace-sidebar" aria-expanded={menu} aria-label="Open menu" className="icon-btn mobile" onClick={() => setMenu(true)}>
               <Menu />
             </button>
             <div className="bread">
@@ -256,7 +296,7 @@ export default function Shell({ user, toggle, dark }) {
             {canCreate ? (
               <button className="btn primary" onClick={() => create()}>
                 <Plus size={17} strokeWidth={2.3} />
-                New issue<kbd>C</kbd>
+                New issue{shortcuts && <kbd aria-hidden="true" className="create-key" />}
               </button>
             ) : <small>View only</small>}
           </header>
@@ -265,7 +305,10 @@ export default function Shell({ user, toggle, dark }) {
               Refresh failed. Retry
             </button>
           )}
-          <section key={pathname} className="page">
+          {connection === 'Offline' && (
+            <p className="connection-note">Offline. You can keep editing here. Reconnect before saving.</p>
+          )}
+          <section key={pathname} className="page" ref={content} tabIndex={-1}>
             {projectId && !project ? (
               <Failure message="Project unavailable" retry={() => go('/projects')} />
             ) : (
@@ -307,6 +350,14 @@ export default function Shell({ user, toggle, dark }) {
       )}
       {dialog?.type === 'help' && (
         <Modal label="Keyboard shortcuts" close={close}>
+          <label className="shortcut-setting">
+            <input type="checkbox" checked={shortcuts} onChange={e => {
+              localStorage.setItem(shortcutsKey, e.target.checked ? 'on' : 'off');
+              setShortcuts(e.target.checked);
+            }} />
+            Enable single-key shortcuts
+          </label>
+          <small>Shortcuts pause in editors and dialogs. Search and commands can switch projects, open views, assign an issue or change its status.</small>
           {Object.entries({
             'Create issue': 'C',
             'Focus search': '/',
