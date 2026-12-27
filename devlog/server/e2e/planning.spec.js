@@ -454,3 +454,82 @@ test('decimal capacity distinguishes a known zero, an unknown estimate and one h
   await expect(modal).toContainText('The plan exceeds your 0.3 point capacity.');
   await button(modal, 'Cancel').click();
 });
+
+test('zero carryover needs no destination and leaves an unrelated sprint cancellable', async ({ team }) => {
+  const page = await enable(team);
+  const modal = dialog(page);
+  const next = await create(page, 'Next', 'Prepare the next edition');
+  const sprint = await create(page, 'Current', 'Publish this edition');
+  await plan(page, team.issue.issueId).click();
+  await modal.getByRole('combobox', { name: 'Destination' }).selectOption(sprint);
+  await submit(page, 'Apply changes');
+  await button(page, 'Start sprint').click();
+  await submit(page, 'Start sprint');
+  await button(region(page, 'Sprint issues'), team.issue.title).click();
+  await field(modal, 'Status').selectOption('done');
+  await expect(region(page, 'Sprint overview')).toContainText('1 of 1 done');
+  await button(modal, 'Close').click();
+  await button(page, 'Complete sprint').click();
+  await expect(modal).toContainText('0 unfinished');
+  await expect(modal.getByRole('combobox')).toHaveCount(0);
+  if (process.env.PLANNING_EVIDENCE) {
+    await expect(page.getByText('Sprint started', { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: process.env.PLANNING_EVIDENCE + '/zero-carryover.png' });
+  }
+  await submit(page, 'Complete sprint');
+  await expect(page.getByRole('group', { name: 'Sprint scope' }).locator('strong')).toHaveText(['1','0','0','1','0']);
+  await link(page, 'Planning').click();
+  await expect(field(page, 'Sprint')).toHaveValue(next);
+  await button(page, 'Cancel sprint').click();
+  await submit(page, 'Cancel sprint');
+  await expect(field(page, 'Sprint')).toHaveCount(0);
+});
+
+test('filtered pages clamp independently after a local move and a remote grouped move on mobile', async ({ team }) => {
+  // Both lists always have more than 50 rows. Only the matching subset shrinks.
+  const project = team.project._id;
+  const sprint = await mongoose.model('Sprint').create({
+    project, name: 'Catalog', goal: 'Ship new titles', startDate: '2026-12-01', endDate: '2026-12-14',
+  });
+  await mongoose.model('Issue').insertMany(Array.from({ length: 104 }, (_, i) => ({
+    project, reporter: team.owner.user._id, order: i + 2, sprint: i < 52 ? sprint._id : null,
+    issueId: 'DL-' + (20000 + i), title: (i % 52 === 51 ? 'Unrelated ' : 'Catalog ') + i,
+  })));
+  const page = await enable(team);
+  const backlog = region(page, 'Backlog');
+  const planned = region(page, 'Sprint issues');
+  await page.getByPlaceholder('Find issues').fill('Catalog');
+  await expect(backlog.locator('.count')).toHaveText('51');
+  await expect(planned.locator('.count')).toHaveText('51');
+  for (const list of [backlog, planned]) {
+    await button(list, 'Next page').click();
+    await expect(list.locator('.plan-row')).toHaveCount(1);
+  }
+  await plan(backlog, 'DL-20102').click();
+  await dialog(page).getByRole('combobox', { name: 'Destination' }).selectOption(sprint.id);
+  await submit(page, 'Apply changes');
+  await expect(backlog.locator('.plan-row')).toHaveCount(50);
+  await expect(planned.locator('.plan-link')).toHaveText(['Catalog 50', 'Catalog 102']);
+  await button(page, 'Group by epic').click();
+  await page.setViewportSize(narrow);
+  await button(page, 'Sprint issues').click();
+  await button(planned, 'Next page').click();
+  await expect(planned.locator('.plan-row')).toHaveCount(2);
+  const route = 'projects/' + project + '/planning';
+  const { items, projectRevision } = await (await team.member.page.request.get(
+    url + '/api/' + route + '/items?sprint=' + sprint.id + '&q=Catalog&group=epic&page=2')).json();
+  await post(team.member.page, route, {
+    action: 'plan', expectedRevision: projectRevision, change: { sprint: null },
+    items: items.map(i => ({ id: i._id, expectedVersion: i.__v })),
+  });
+  await expect(planned.locator('.plan-row')).toHaveCount(50);
+  await expect(button(planned, 'Next page')).toHaveCount(0);
+  await button(page, 'Backlog').click();
+  await expect(backlog.locator('.count')).toHaveText('52');
+  await expect(backlog.locator('.plan-pagination')).toContainText('Page 1 of 2');
+  await fits(page);
+  if (process.env.PLANNING_EVIDENCE) {
+    await page.getByPlaceholder('Find issues').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.PLANNING_EVIDENCE + '/filtered-mobile.png' });
+  }
+});

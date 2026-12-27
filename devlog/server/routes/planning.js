@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const { Router } = require('express');
 const { z } = require('zod');
 const { projectFor, id, name, isViewer, fail, escape, search } = require('../services/access');
-const { findSprint, plan, transition, scope, rank, stale, tail } = require('../services/planning');
+const { findSprint, hasCarryover, plan, transition, scope, rank, stale, tail } = require('../services/planning');
 const write = require('../services/write');
 const { sumHundredths, fromHundredths } = require('../services/estimates');
 const Sprint = require('../models/Sprint');
@@ -23,7 +23,7 @@ const form = z.discriminatedUnion('action', [
   action('edit', { sprint: id, ...metadata }),
   action('start', { sprint: id }),
   action('cancel', { sprint: id }),
-  action('close', { sprint: id, destination: id.nullable() }),
+  action('close', { sprint: id, destination: id.nullable().optional() }),
   action('plan', {
     items: z.array(z.strictObject({ id, expectedVersion: version })).min(1).max(50)
       .refine(rows => new Set(rows.map(i => i.id)).size === rows.length),
@@ -53,7 +53,8 @@ router.post('/', async (req, res) => {
     const p = await writable(req, input, session);
     let sprint = sprintId && await findSprint(p._id, sprintId, session);
     if (sprint?.state === 'closed') {
-      if (action === 'close' && String(sprint.destination ?? null) === String(input.destination))
+      if (action === 'close' && (String(sprint.destination ?? null) === String(input.destination) ||
+          !await hasCarryover(p._id, sprint._id, session)))
         return { project: p, resource: sprint.id };
       fail(409, 'A closed sprint cannot be changed.');
     }
@@ -122,9 +123,12 @@ read('/', async (p, query, session) => {
   const order = { active: 0, planned: 1, closed: 2 };
   return {
     enabled: !!p.planning, backlogTotal: await Issue.countDocuments(scope(project, null)).session(session),
-    sprints: sprints.sort((a,b) => order[a.state] - order[b.state]).map(s => ({
-      ...s, total: 0, done: 0, points: 0, hours: 0, unassigned: 0, unestimated: 0, ...totals.get(String(s._id)),
-    })),
+    sprints: sprints.sort((a,b) => order[a.state] - order[b.state]).map(s => {
+      const counts = totals.get(String(s._id)) ?? { total: 0, done: 0, points: 0, hours: 0, unassigned: 0, unestimated: 0 };
+      // Hide legacy placeholder destinations so an unrelated plan can be cancelled.
+      if (s.state === 'closed' && counts.total === counts.done) s.destination = null;
+      return { ...s, ...counts };
+    }),
   };
 });
 

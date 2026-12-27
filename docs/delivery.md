@@ -23,13 +23,15 @@ The server checks project membership and reads the report in a MongoDB snapshot 
 | Scope | Start with commitment, add entries and subtract removals up to the observation. The drilldown lists each issue once. Its history shows repeated departures and returns. |
 | Completed and throughput | Count distinct issues still in scope with category Done. Throughput is issues per sprint, provisional until close. A reopen before close reverses a completion. Repeated Done moves count once. |
 | Remaining | Scope less completed at the current observation. |
-| Carryover | At close, count all in-scope issues outside Done. The team explicitly chooses where to send these. An active sprint has no carryover value. |
+| Carryover | At close, count all in-scope issues outside Done. Only positive carryover requires a destination. An active sprint has no carryover value. |
 | Completed points | Sum the known story points of completed issues at the observation. An explicit zero is a known estimate. The report flags issues lacking a point estimate and excludes them from the sum. |
 | Velocity | For each of up to 12 closed sprints ending at or before the report observation, sum known points on Done `finish` snapshots. Include zero-delivery sprints. Each bar shows the completed issue count and any missing estimates. |
 
 Both the summary and velocity sum integer hundredths before converting to points. Two completed issues with 0.10 and 0.20 points give 0.30 points. An unestimated issue increases the missing count, while an issue estimated at zero does not.
 
 For example, eight commitments, one addition and one removal leave eight issues in scope. If six are Done at close, two carry over. A later reopen changes the board and leaves all five counts unchanged.
+
+When all issues are Done, or the current scope is empty, the server stores a null destination even if an older client supplied a planned sprint. When work remains, a null destination means the owner explicitly chose the backlog. Use the finish snapshots to distinguish these cases. Repeating a close with a different destination conflicts only if work actually carried over. The planning summary ignores older unused destinations. Cancelling such a plan clears the unused references in the same transaction, leaving finish snapshots intact. No database migration is required.
 
 ## Time measures
 

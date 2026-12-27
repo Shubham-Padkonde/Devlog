@@ -175,18 +175,27 @@ export default function Planner({ url, project, revision, sprint, backlogTotal, 
   const group = grouped ? 'epic' : undefined;
   const scope = { project, url, q, group, revision };
   const sprintId = sprint?._id;
-  // The summary and the list share one revision. A move by any editor
-  // can remove the last page. Clamp each lane before issuing its request
-  // and forget the obsolete cursor even if the list later grows again.
+  // The summary bounds each list even before its items arrive. Forget
+  // obsolete page numbers so the view stays put if the list grows again.
   let pages = requested;
-  for (const [id, total] of [['backlog', backlogTotal], [sprintId, sprint?.total]]) {
-    if (!id || !pages[id]) continue;
+  function clamp(id, total) {
+    if (!id || !pages[id]) return;
     const last = Math.max(1, Math.ceil(total / pageSize));
     if (pages[id] > last) pages = { ...pages, [id]: last };
   }
-  if (pages !== requested) setPages(pages);
+  clamp('backlog', backlogTotal);
+  clamp(sprintId, sprint?.total);
   const backlog = useItems(scope, 'backlog', pages.backlog || 1);
   const planned = useItems(scope, sprintId, pages[sprintId] || 1);
+  // Only the items endpoint knows the number of matches. Never adjust
+  // the cursor from placeholder rows retained during a remote refresh.
+  if (q) {
+    for (const [id, query] of [['backlog', backlog], [sprintId, planned]]) {
+      if (!query.isPlaceholderData && query.data?.projectRevision === revision)
+        clamp(id, query.data.total);
+    }
+  }
+  if (pages !== requested) setPages(pages);
   const selectionKey = JSON.stringify([revision, sprintId, group, q, pages]);
   // Never resurrect an old bulk selection when a filter or page is revisited.
   if (selection && selection.key !== selectionKey) setSelection(null);

@@ -380,3 +380,45 @@ test('8 + 1 − 1 = 6 delivered + 2 carried survives workflow changes, deletion,
   await owner.delete(base).send({ expectedRevision: await revision() }).expect(204);
   for (const model of [Sprint,Fact,Release]) assert.equal(await model.countDocuments({ project: p.id }), 0);
 });
+
+for (const supplied of [false, true]) {
+  test('zero carryover closes ' + (supplied ? 'with an irrelevant destination' : 'without a destination') +
+    ' and replays after reopening the issue and cancelling another plan', async () => {
+    const { cards, post, plan, report, revision, move } = await fixture(1);
+    await post(enable);
+    const sprint = await post({ action: 'create', ...details });
+    const next = await post({ action: 'create', ...details });
+    await plan(cards, { sprint });
+    await post({ action: 'start', sprint });
+    await move(cards[0], 'done');
+    const close = { action: 'close', sprint, expectedRevision: await revision() };
+    await post(supplied ? { ...close, destination: next } : close);
+    assert.equal((await Sprint.findById(sprint)).destination, null);
+    await move(cards[0], 'review');
+    await post({ action: 'cancel', sprint: next });
+    const before = await revision();
+    for (const request of [close, { ...close, destination: next }, { ...close, destination: null }])
+      assert.equal(await post(request), sprint);
+    assert.equal(await revision(), before);
+    assert.equal(await Fact.countDocuments({ sprint, kind: 'finish' }), 1);
+    const { totals } = await report(sprint);
+    assert.deepEqual([totals.completed, totals.carryover], [1, 0]);
+  });
+}
+
+test('a legacy zero-carryover reference does not protect an unrelated sprint', async () => {
+  const { cards, post, plan, move, path } = await fixture(1);
+  await post(enable);
+  const sprint = await post({ action: 'create', ...details });
+  const next = await post({ action: 'create', ...details });
+  await plan(cards, { sprint });
+  await post({ action: 'start', sprint });
+  await move(cards[0], 'done');
+  await post({ action: 'close', sprint, destination: null });
+  await Sprint.updateOne({ _id: sprint }, { destination: next });
+  const summary = (await owner.get(path).expect(200)).body;
+  assert.equal(summary.sprints.find(s => s._id === sprint).destination, null);
+  await post({ action: 'close', sprint });
+  await post({ action: 'cancel', sprint: next });
+  assert.equal((await Sprint.findById(sprint)).destination, null);
+});

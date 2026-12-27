@@ -1,5 +1,6 @@
 const Issue = require('../models/Issue');
 const Sprint = require('../models/Sprint');
+const Fact = require('../models/SprintFact');
 const { fail } = require('./access');
 const { record, fields } = require('./sprintFacts');
 
@@ -118,6 +119,12 @@ async function plan(p, { items, change }, actor, session) {
   }
 }
 
+// Only finish snapshots tell us whether a destination mattered at close.
+// Current issue statuses and even the issues themselves may have changed.
+function hasCarryover(project, sprint, session) {
+  return Fact.exists({ project, sprint, kind: 'finish', category: { $ne: 'done' } }).session(session);
+}
+
 async function transition(p, sprint, input, actor, session) {
   const starting = input.action === 'start';
   const cancel = input.action === 'cancel';
@@ -127,9 +134,15 @@ async function transition(p, sprint, input, actor, session) {
     .select(fields).sort(rank).session(session).lean();
   const at = new Date();
   if (cancel) {
-    // A closed sprint keeps a durable reference to its carryover destination.
-    if (await Sprint.exists({ project, destination: sprint._id }).session(session))
-      fail(409, 'This sprint is linked to a previous closeout. Keep it for the report.');
+    // Earlier clients required a target even for empty closeouts. Clear only
+    // those unused references atomically so the archive has no dangling links.
+    const sources = { project, state: 'closed', destination: sprint._id };
+    const previous = await Sprint.find(sources).select('_id').session(session).lean();
+    if (previous.length) {
+      if (await hasCarryover(project, { $in: previous.map(s => s._id) }, session))
+        fail(409, 'This sprint is linked to a previous closeout. Keep it for the report.');
+      await Sprint.updateMany(sources, { $set: { destination: null } }, { session, timestamps: false });
+    }
     let last = await tail(project, null, session);
     if (cards.length) await Issue.bulkWrite(cards.map(card =>
       updateCard(card, { sprint: null, planOrder: last += 1024 })
@@ -144,9 +157,12 @@ async function transition(p, sprint, input, actor, session) {
     sprint.set({ state: 'active', startedAt: at });
     await record(sprint, cards, 'commit', actor, p.revision, at, session);
   } else {
-    const target = input.destination ? await findSprint(project, input.destination, session) : null;
+    const unfinished = cards.filter(card => !done(card)).length;
+    if (unfinished && input.destination === undefined)
+      fail(400, 'Choose a planned sprint or the backlog for unfinished work.');
+    const target = unfinished && input.destination ? await findSprint(project, input.destination, session) : null;
     if (target && target.state !== 'planned') fail(409, 'Choose a planned sprint or the backlog.');
-    await ensureRoom(project, target, cards.filter(card => !done(card)).length, session);
+    await ensureRoom(project, target, unfinished, session);
     sprint.set({ state: 'closed', closedAt: at, destination: target?._id ?? null });
     await record(sprint, cards, 'finish', actor, p.revision, at, session);
     let backlog = await tail(project, null, session);
@@ -162,4 +178,4 @@ async function transition(p, sprint, input, actor, session) {
   await sprint.save({ session });
 }
 
-module.exports = { findSprint, plan, transition, scope, rank, stale, tail };
+module.exports = { findSprint, hasCarryover, plan, transition, scope, rank, stale, tail };

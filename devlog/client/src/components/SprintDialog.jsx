@@ -167,15 +167,17 @@ function Confirmation({ action, sprint, sprints }) {
     <>
       <p>Complete <strong>{sprintLabel(sprint, sprints)}</strong> with {sprint.done} done and {sprint.total - sprint.done} unfinished?
         The final report will be permanent.</p>
-      <label>Unfinished work
-        <select data-focus required name="destination" defaultValue="">
-          <option value="" disabled>Choose a destination</option>
-          <option value="backlog">Backlog</option>
-          {sprints.filter((s) => s.state === 'planned').map((s) => (
-            <option key={s._id} value={s._id}>{sprintLabel(s, sprints)}</option>
-          ))}
-        </select>
-      </label>
+      {sprint.total > sprint.done && (
+        <label>Unfinished work
+          <select data-focus required name="destination" defaultValue="">
+            <option value="" disabled>Choose a destination</option>
+            <option value="backlog">Backlog</option>
+            {sprints.filter((s) => s.state === 'planned').map((s) => (
+              <option key={s._id} value={s._id}>{sprintLabel(s, sprints)}</option>
+            ))}
+          </select>
+        </label>
+      )}
     </>
   );
 }
@@ -223,7 +225,8 @@ export default function SprintDialog({ draft, revision, sprints, close, busy, wa
     report('');
     if (action === 'toggle') command.enabled = false;
     if (['start', 'close', 'edit', 'cancel'].includes(action)) command.sprint = sprint._id;
-    if (action === 'close') command.destination = values.destination === 'backlog' ? null : values.destination;
+    if (action === 'close' && values.destination)
+      command.destination = values.destination === 'backlog' ? null : values.destination;
     if (action === 'create' || action === 'edit') {
       if (!values.name.trim() || !values.goal.trim()) return report('Enter a sprint name and goal.');
       Object.assign(command, values, { capacity: estimate(values.capacity) });
