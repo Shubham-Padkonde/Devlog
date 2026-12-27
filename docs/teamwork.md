@@ -64,6 +64,22 @@ The previous first response contained 60 Backlog cards. The new response contain
 
 The measured warm board, indexed search and ordinary move p95 values met the local targets. The broader substring filter was slower in this paired run. It now checks more fields, including secondary labels and original keys, and can scan the match set. The global exact DL lookup uses the unique index. Avoid relying on substring performance at larger scales without further profiling.
 
+### Follow-up on literal searches
+
+The earlier list regression measured 214.0 to 418.8 ms p95. A new execution plan on the same shape tested five candidate indexes, including an unrelated multikey blocker index. The list now asks MongoDB for the existing project and descending ID index for a broad single-project substring. Queries with a lane, assignee, reviewer or blocker restriction still let MongoDB choose. The comparison still looks inside titles, keys and all labels. Dropping those matches to speed up a DL-shaped search would give a different answer.
+
+Run `node scripts/board-benchmark.js --search` in the server directory. For comparison, use this script in a separate checkout of `70425df` with dependencies installed. The script reports the winning plans for the unhinted, project/ID and lane/order alternatives. Each examined 10,000 keys and 10,000 documents in this fixture. The broad list hint avoids four rejected plans. Exact global DL lookup uses separate native and alias indexes. With a collision each examined one key and one document.
+
+The following measurements alternate baseline A, revised B, B, A with a new disposable database each time. Each cell is p50 / p95 in ms for 50 loopback requests, five rounds of ten users after a warm board read. The revised trials use the search and filter changes on the same Milestone 2 code. The complete Milestone 3 rerun is shown separately.
+
+| Query | A1 | B1 | B2 | A2 | Integrated rerun |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| List, DL-5000 through DL-5049 | 286.3 / 987.3 | 207.6 / 311.3 | 139.9 / 176.4 | 166.7 / 406.4 | 167.2 / 325.2 |
+| List, change 5000 through change 5049 | 164.0 / 298.7 | 156.3 / 218.2 | 115.4 / 166.2 | 126.2 / 203.7 | 144.2 / 259.7 |
+| Global exact DL lookup | 98.4 / 165.6 | 95.6 / 198.5 | 122.7 / 169.3 | 75.3 / 188.7 | 75.3 / 247.1 |
+
+Both paired DL substring trials improved. Phrase and exact-key ranges overlap. Host contention matters. During parallel QA the revised DL p95 reached 730.9 and 479.8 ms, and one revised phrase trial slowed from 306.7 to 544.4 ms. This change reduces planning work. Arbitrary substring latency still grows with project size. A word or prefix index alone loses legitimate matches. Test a separate substring index with its storage, write and Unicode costs if representative workloads require it.
+
 ### Today under unusually concentrated assignment
 
 A separate stress check assigned all 10,000 issues to one fictional member. That person had 9,950 unfinished assignments, including 1,000 open reviews. One issue had 10,000 review rounds. No activity events were seeded for this check. Both endpoints returned 20 entries per page, 60 distinct IDs over three pages, and correct totals throughout. Each waiting response was under 11 KB. Each review response was under 8 KB.
@@ -92,4 +108,4 @@ Set `BOARD_EVIDENCE` to a local directory to capture new browser images. For the
 - Up to 12 active lanes map to the original reporting categories. A category stays fixed for an existing status. Map occupied lanes or saved filters before archiving. WIP limits warn. They do not prohibit work. Archiving a heavily populated column can be slow because every affected issue and dependency is migrated in one transaction. Mass archival has yet to be benchmarked.
 - Dependency time starts with observed blocking events. The final active blocker stops the interval. Reopening starts another one. Parent links and dependency links each form a separate acyclic graph. Relationship lists and status changes on very high fan-out graphs can still be expensive.
 - Direct project and issue URLs are unchanged. Membership is checked again when opening a saved view or a mention. Unshared browser history can retain local search terms. Use separate browser profiles on shared machines.
-- CSV migration is the next milestone. There is no preview button or live Jira connection in this build. The [five-team pilot](handoff.md#five-team-pilot-script) remains a future validation activity.
+- Owners can [rehearse a CSV migration](transfer.md) into a private project without connecting to Jira. The [five-team pilot](handoff.md#five-team-pilot-script) remains a future validation activity.

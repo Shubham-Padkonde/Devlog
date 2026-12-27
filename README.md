@@ -8,6 +8,12 @@ Open an issue, choose a teammate and select **Request review**. The reviewer can
 
 [90-second local walkthrough and pilot script](docs/handoff.md) · [Implementation progress](docs/implementation-progress.md) · [Recovery and rollback](docs/operations.md#review-and-activity-storage)
 
+## Rehearse a Jira transfer
+
+Open **Projects → Preview Jira CSV** as an owner. Try the [fictional Orbit sample](devlog/server/samples/jira.csv) using `orbit.example.test`. Review fields, people, workflow, the proposed board and downloadable exceptions before confirming. A completed transfer creates a private project. Repeat uploads compare existing work. Owners can download JSON or CSV and roll back untouched issues.
+
+[Walkthrough, screenshots, compatibility and benchmarks](docs/transfer.md) · [Recovery and capacity limits](docs/operations.md#jira-transfer-storage-and-recovery)
+
 ## Working with a team
 
 Start empty or try a removable private sample. Press **C** and enter a title. Expand **Details** for type, status, assignment, labels, priority and deadline. Use **Ctrl/Cmd K** to find work or run a command. Use **/** for the current board. Pin a personal view or save a filter for the project and copy its link. Everyone opening that link still needs access.
