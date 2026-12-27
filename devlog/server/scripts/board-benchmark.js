@@ -125,7 +125,8 @@ async function run() {
         );
       return stats(samples);
     };
-    result.boardMs = await timings(page);
+    const searchOnly = process.argv.includes('--search');
+    if (!searchOnly) result.boardMs = await timings(page);
     result.searchMs = await timings(async (u, i) => {
       const { body } = await u.api.get('/api/issues?projectId=' + p.id + '&q=DL-' + (5000 + i)).expect(200);
       assert.equal(body.items.length, 1);
@@ -138,6 +139,38 @@ async function run() {
           .expect(200);
         assert.equal(body.issues[0].issueId, 'DL-' + (5000 + i));
       });
+    }
+    if (searchOnly) {
+      result.phraseMs = await timings(async (u, i) => {
+        const { body } = await u.api.post('/api/issues/query')
+          .send({ projectId: p.id, q: 'change ' + (5000 + i) }).expect(200);
+        assert.equal(body.items.length, 1);
+        assert.equal(body.items[0].issueId, 'DL-' + (5000 + i));
+      });
+      // Rehearse the unanchored match without changing which fields are searched.
+      const pattern = new RegExp(require('../services/access').escape('DL-5000'), 'i');
+      const filter = {
+        project: { $in: [p._id] },
+        $or: ['issueId', 'originalKey', 'title', 'label', 'labels'].map(field => ({ [field]: pattern })),
+      };
+      const plans = [];
+      for (const hint of [null, { project: 1, _id: -1 }, { project: 1, status: 1, order: 1, _id: 1 }]) {
+        const query = Issue.aggregate([
+          { $match: filter },
+          { $project: require('../services/issueList').projection },
+          { $facet: {
+            counts: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
+            items: [{ $sort: { _id: -1 } }, { $limit: 61 }],
+          } },
+        ]);
+        if (hint) query.hint(hint);
+        const { queryPlanner, executionStats } = (await query.explain('executionStats')).stages[0].$cursor;
+        const { totalKeysExamined, totalDocsExamined } = executionStats;
+        plans.push({ hint, totalKeysExamined, totalDocsExamined, rejected: queryPlanner.rejectedPlans.length,
+          selected: queryPlanner.winningPlan });
+      }
+      console.log(JSON.stringify({ ...result, plans }));
+      return;
     }
     let writes = 0;
     mongoose.connection.getClient().on('commandStarted', ({ command }) => {
