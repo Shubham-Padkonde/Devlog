@@ -96,6 +96,23 @@ test('an owner reconciles alias links, historical authors, exports, repeated row
   await row(page, 'ORBIT-2').getByText('Translate the catalog').click();
   await expect(row(page, 'ORBIT-2')).toContainText('नमस्ते');
   await expect(row(page, 'ORBIT-2')).toContainText('Checked on mobile.');
+  // A desktop viewport can still give the row little room at high zoom.
+  // Assert the value cells themselves have space, not just the document.
+  for (const dir of ['ltr', 'rtl']) {
+    await page.evaluate((dir) => {
+      document.body.style.zoom = '2';
+      document.body.dir = dir;
+    }, dir);
+    const details = row(page, 'ORBIT-2').locator('details[open] dd');
+    await expect(details.first()).toBeVisible();
+    expect(await details.evaluateAll(cells => cells.every(el =>
+      el.clientWidth >= 100 && el.scrollWidth <= el.clientWidth + 1
+    ))).toBe(true);
+  }
+  await page.evaluate(() => {
+    document.body.style.zoom = '';
+    document.body.removeAttribute('dir');
+  });
   await confirm(page, 'Start import');
   await expect(heading(page, 'Import receipt')).toBeVisible({ timeout: 30000 });
   const receipt = page.url();

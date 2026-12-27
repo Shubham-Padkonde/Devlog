@@ -180,6 +180,18 @@
 .transfer-row-detail dl, .transfer-row-detail blockquote { padding: 10px 12px; margin-top: 10px; border-radius: 8px; background: var(--canvas); font-size: 13px; }
 .transfer-row-detail p, .transfer-row-detail dd { white-space: pre-wrap; }
 .transfer-pages { margin-top: 10px; justify-content: flex-end; font-size: 13px; }
+/* The sidebar and zoom can make a desktop report narrower than a phone layout. */
+.transfer-report { container-type: inline-size; }
+.transfer-row-detail dd { margin-inline-start: 0; }
+@container (max-width: 560px) {
+  .transfer-rows li { grid-template-columns: minmax(0, 1fr) auto; }
+  .transfer-rows li > div:last-child { grid-column: 1 / -1; }
+  .transfer-result { text-align: end; }
+  .transfer-controls select { max-width: 100%; }
+}
+@container (max-width: 300px) {
+  .transfer-row-detail dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
 @media (max-width: 680px) {
   .transfer h2 { font-size: 17px; }
   .transfer-origin { grid-template-columns: minmax(0, 1fr); }
@@ -190,10 +202,6 @@
   .transfer-file { padding: 12px; gap: 10px; }
   .transfer-file > svg { display: none; }
   .mapping-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .transfer-rows li { grid-template-columns: minmax(0, 1fr) auto; }
-  .transfer-rows li > div:last-child { grid-column: 1 / -1; }
-  .transfer-result { text-align: end; }
-  .transfer-controls select { max-width: 100%; }
   .transfer-board article { margin-top: 4px; padding: 10px; }
   .transfer .btn { min-height: 42px; }
   .transfer-pages { justify-content: space-between; }

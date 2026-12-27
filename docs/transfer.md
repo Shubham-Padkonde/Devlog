@@ -65,3 +65,14 @@ These are single observations per size on a shared Debian x86-64 host, AMD EPYC 
 [Paused at row 500 on mobile](transfer/paused-mobile.png) · [1,000-row reconciliation with exceptions](transfer/receipt-exceptions.png) · [Browser test](../devlog/server/e2e/transfer-progress.spec.js)
 
 Both runs rejected two duplicate-key rows and excluded one restricted row. Four imported rows carried unresolved references, including an unmapped person, missing parent and cyclic dependency. The fixture includes repeated comment columns, Unicode, quotes and an unsupported attachment. Counts across all eleven collections and every receipt row matched after restore. Both replays classified all imported issues as unchanged. JSON contained every imported issue. The independent [interruption test](../devlog/server/test/import.test.js) stops after 200 of 1,000 rows, reconnects, checks repeated confirmation and worker races, expires ordinary receipts, verifies a changed source and a local edit, and keeps the edited card while removing 996 untouched cards.
+
+### Repeatability on the published implementation
+
+Repeated the same benchmark five times per size on [f04fe30](https://github.com/Shubham-Padkonde/Devlog/commit/f04fe3066c6e036dbfd8736a45f8a0c92a5b71ab), with fresh disposable databases. Each cell shows the median and observed range in milliseconds. These are end-to-end measurements including HTTP, database work and polling.
+
+| Rows | Preview | Confirm through receipt | Dump and restore | Replay |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 167 (111–491) | 1,636 (991–2,434) | 636 (588–1,090) | 199 (91–330) |
+| 10,000 | 880 (379–1,442) | 9,689 (8,243–11,730) | 1,884 (1,244–3,309) | 865 (588–1,174) |
+
+All ten runs reproduced the issue and exception counts above. No extra records appeared on replay. Five observations per size describe variability on this host and are too few to characterize the tail of a production workload.
