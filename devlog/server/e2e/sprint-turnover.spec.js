@@ -55,7 +55,8 @@ async function measure(page, endpoint, route) {
   }
   const timer = setInterval(sample, 20);
   try {
-    for (let i = 0; i < 4; i++) {
+    const samples = process.env.PILOT_LOAD === '1' ? 20 : 3;
+    for (let i = 0; i <= samples; i++) {
       const start = performance.now();
       const res = await fetch(endpoint, { headers: { cookie, 'Accept-Encoding': 'identity' } });
       expect(res.status).toBe(200);

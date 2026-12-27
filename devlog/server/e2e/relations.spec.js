@@ -43,6 +43,7 @@ test('Today and copied handoffs link both sides of a blocker until it is resolve
     kind: 'blockedBy', target: blocker._id, expectedVersion: team.issue.__v,
   });
   await alex.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url });
+  const started = Date.now();
   await alex.goto(url + '/today');
   await live(alex);
   const waiting = alex.getByRole('region', { name: 'Waiting on you' });
@@ -50,6 +51,7 @@ test('Today and copied handoffs link both sides of a blocker until it is resolve
   const source = team.board + '?issue=' + blocker._id;
   await expect(blocked).toHaveAttribute('href', new URL(source).pathname + '?issue=' + blocker._id);
   await expect(waiting).toContainText('Update retry policy · Priya');
+  console.log('Pilot Today to identified blocker (ms)', Date.now() - started);
   await button(alex, 'Prepare handoff').click();
   const modal = alex.getByRole('dialog', { name: 'Prepare handoff' });
   await expect(modal.getByLabel('Blocked work · ' + team.issue.issueId)).toHaveValue(/Update retry policy/);

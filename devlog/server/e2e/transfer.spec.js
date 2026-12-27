@@ -90,6 +90,7 @@ test('an owner reconciles alias links, historical authors, exports, repeated row
   const source = await download(page, page.getByRole('link', { name: 'Download sample CSV' }));
   const sample = source.replace(/(ORBIT-4[^\r\n]*,)10001,/, '$1,');
   expect(sample).not.toBe(source);
+  const migrationStart = Date.now();
   await preview(page, sample);
   await width(page, 768);
   await width(page, 1440);
@@ -115,6 +116,7 @@ test('an owner reconciles alias links, historical authors, exports, repeated row
   });
   await confirm(page, 'Start import');
   await expect(heading(page, 'Import receipt')).toBeVisible({ timeout: 30000 });
+  console.log('Pilot sample upload to receipt including preview and zoom checks (ms)', Date.now() - migrationStart);
   const receipt = page.url();
   await page.reload();
   await expect(heading(page, 'Import receipt')).toBeVisible();
