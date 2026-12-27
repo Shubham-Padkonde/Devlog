@@ -182,3 +182,73 @@ test('stalled streams time out even if the source never produces another chunk',
   t.mock.timers.tick(15001);
   await pending;
 });
+
+test('people map by source account ID across both roles even when display names coincide or change', async () => {
+  const csv = [
+    'Issue key,Summary,Assignee,Assignee ID,Reporter,Reporter ID',
+    'A-1,One,Alex Singh,7120:x,Alex Singh,7120:y',
+    'A-2,Two,Alex Singh,7120:y,Alex S,7120:x',
+    'A-3,Three,Alex Singh,,,7120:z',
+  ].join('\n');
+  const preview = await parse(csv);
+  assert.deepEqual(preview.columns.slice(2), ['assignee', 'assigneeId', 'reporter', 'reporterId']);
+  assert.deepEqual(preview.people, [
+    { source: 'Alex Singh', accountId: '7120:x', target: 'unmapped' },
+    { source: 'Alex Singh', accountId: '7120:y', target: 'unmapped' },
+    { source: '7120:z', accountId: '7120:z', target: 'unmapped' },
+  ]);
+  const people = preview.people.map((person) => person.accountId === '7120:x' ? { ...person, target: 'me' } : person);
+  const { rows } = await parse(csv, { people });
+  assert.deepEqual(rows.map(({ data }) => [data.assignee, data.reporter]), [
+    ['me', 'unmapped'], ['unmapped', 'me'], ['unmapped', 'unmapped'],
+  ]);
+  assert.equal(rows[0].data.sourceAssigneeId, '7120:x');
+  assert.equal(rows[0].data.sourceReporterId, '7120:y');
+  assert.equal(rows[1].data.sourceReporter, 'Alex S');
+  assert.match(rows[2].reasons.join(), /missing account ID/i);
+  const byName = await parse(csv, { people: [{ source: 'Alex Singh', target: 'me' }] });
+  assert.ok(byName.rows.every(r => r.data.assignee === 'unmapped' && r.data.reporter === 'unmapped'));
+  await assert.rejects(parse(csv, { people: [...people, { ...people[0], source: 'Alex S' }] }), refused(/only once/));
+});
+
+test('IDs stay opaque, inaccessible people stay excluded and name-only mappings require an explicit choice', async () => {
+  const csv = [
+    'Issue key,Summary,Assignee,Assignee account ID,Reporter,Reporter Account Id,Visibility',
+    'A-1,One,Alex Singh,X,Alex Singh,x,',
+    'A-2,Two,Alex Singh,,Priya,,',
+    'A-3,Secret,Private,hidden,Private,hidden,Restricted',
+    'A-4,Four,Alex,' + 'i'.repeat(161) + ',,,',
+  ].join('\n');
+  const plan = await parse(csv, { people: [{ source: 'Alex Singh', accountId: 'X', target: 'me' }] });
+  assert.equal(plan.rows[0].data.assignee, 'me');
+  assert.equal(plan.rows[0].data.reporter, 'unmapped');
+  assert.equal(plan.rows[1].data.reporter, 'unmapped');
+  assert.equal(plan.rows[2].outcome, 'excluded');
+  assert.equal(plan.rows[3].outcome, 'rejected');
+  assert.doesNotMatch(JSON.stringify(plan), /hidden|Private/);
+});
+
+test('DevLog mixed exports use transfer keys to link rows and preserve historical aliases independently', async () => {
+  const csv = [
+    'DevLog CSV,Issue key,Issue id,Original key,Summary,Parent,Is blocked by',
+    '1,DL-9,DL-9,SUP-11,One,DL-10,DL-11',
+    '1,DL-10,DL-10,,Native,,',
+    '1,DL-11,DL-11,DL-10,Three,,',
+    '1,DL-12,DL-12,,Foreign,SUP-11,',
+    '1,DL-13,DL-13,not a ticket,Invalid,,',
+    '0,DL-14,DL-14,SUP-13,Unmarked,,',
+  ].join('\n');
+  const { rows, projectKey } = await parse(csv);
+  assert.equal(projectKey, 'DL');
+  assert.equal(rows[0].sourceId, 'id:DL-9');
+  assert.equal(rows[0].key, 'DL-9');
+  assert.equal(rows[0].data.originalKey, 'SUP-11');
+  assert.equal(rows[0].data.parent, 'DL-10');
+  assert.equal(rows[1].data.originalKey, '');
+  assert.deepEqual(rows[0].data.blockedBy, ['DL-11']);
+  assert.equal(rows[2].data.originalKey, 'DL-10');
+  assert.equal(rows[3].data.parent, '');
+  assert.equal(rows[3].unresolved, true);
+  assert.equal(rows[4].outcome, 'rejected');
+  assert.equal(rows[5].data.originalKey, undefined);
+});

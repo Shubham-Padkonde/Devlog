@@ -76,3 +76,11 @@ Repeated the same benchmark five times per size on [f04fe30](https://github.com/
 | 10,000 | 880 (379–1,442) | 9,689 (8,243–11,730) | 1,884 (1,244–3,309) | 865 (588–1,174) |
 
 All ten runs reproduced the issue and exception counts above. No extra records appeared on replay. Five observations per size describe variability on this host and are too few to characterize the tail of a production workload.
+
+## Corrections after the first migration rehearsal
+
+- Deleting the destination or cancelling an import invalidates earlier confirmations, including previews from before the first job existed. The ordinary 24-hour receipt store keeps only a hashed scope, random generation and time for this purpose. The 30-minute preview must be started again. The actual import ledger remains independent of those receipts.
+- The admission transaction records an estimated recovery reservation in each pending job. A shared write on the DL sequence serializes reservations without allocating an issue number. Resume and final publication check the budget again. Insufficient headroom pauses publication. Existing staging bytes are counted once. A database statistic and an estimate do not guarantee space for unrelated future writes.
+- Map Assignee ID and Reporter ID as well as names. Identified accounts with matching labels remain separate and a name-only occurrence ambiguous with an identified account stays unmapped. Without IDs, ask the source owner to disambiguate duplicate names before mapping. The importer never matches existing users by name automatically.
+- In marked mixed-board CSVs the Issue key links rows. Original key restores the Jira alias independently, including an explicit blank for a native card. A second upload lists previously imported identities with no validated match separately, including their old DL links. Check exceptions and Jira export filters. A missing identity never causes a deletion.
+- The CSV download checks the actual bytes with the upload parser. A file that exceeds import limits or would lose records requires explicit approval for that exact file. For example 100 comments can fit, while 101 require editing before re-import. JSON is the structured alternative. The 128-column and 64 MiB export ceilings remain hard stops.

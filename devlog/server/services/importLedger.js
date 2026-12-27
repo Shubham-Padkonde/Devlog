@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const { createHash } = require('node:crypto');
 const { fail, projectFor } = require('./access');
-const { canImport, pending } = require('./importPlan');
+const { canImport, pending, reserve, estimate, verifyTicket, invalidate } = require('./importPlan');
 const Row = require('../models/ImportRow');
 const Job = require('../models/ImportJob');
 const Issue = require('../models/Issue');
@@ -64,7 +64,7 @@ async function compare(job, user, upload, session) {
   }
   await projectFor(user, String(job.project), true, session);
   const previous = await Row.find({ job: job._id, sourceId: { $exists: true } })
-    .select('sourceId hash issue issueId outcome').session(session).lean();
+    .select('number key sourceId hash issue issueId outcome').sort('number').session(session).lean();
   const byId = new Map(previous.map(r => [r.sourceId, r]));
   const untouched = new Set((await Issue.distinct('_id', { project: job.project, __v: 0 }).session(session)).map(String));
   const rows = upload.plan.rows.map(({ data, ...row }) => {
@@ -82,7 +82,14 @@ async function compare(job, user, upload, session) {
       reasons: unchanged ? row.reasons : [...row.reasons, reason],
     };
   });
-  return { ...summary(job), state: 'compared', total: rows.length, processed: rows.length, rows, totals: count(rows) };
+  const seen = new Set(rows.map(row => row.sourceId).filter(Boolean));
+  const missing = previous.filter(row => !seen.has(row.sourceId)).map(row => ({
+    number: row.number, key: row.key, sourceId: row.sourceId, issueId: row.issueId,
+    issue: ['deleted', 'removed'].includes(row.outcome) ? undefined : row.issue,
+    outcome: 'missing', reasons: ['No matching validated identity in this upload. Check filters and exceptions.'],
+  }));
+  return { ...summary(job), state: 'compared', total: rows.length, processed: rows.length, rows,
+    missing, totals: { ...count(rows), missing: missing.length } };
 }
 
 async function enqueue(user, upload, warning) {
@@ -91,24 +98,25 @@ async function enqueue(user, upload, warning) {
   async function create(session) {
     if (!await canImport(user._id, session)) fail(403, 'Only project owners can import.');
     const prior = await Job.findOne(source).session(session);
-    const { destination, issuedAt } = upload.approval;
+    const destination = await verifyTicket(user, upload, source, session);
     if (destination && String(prior?._id) !== destination)
       fail(409, 'The original destination changed. Preview again.');
     if (prior) return compare(prior, user, upload, session);
-    // A delayed retry after cancellation must not silently restart the job.
-    if (await Job.exists({ ...source, active: false, updatedAt: { $gt: issuedAt } }).session(session))
-      fail(409, 'An import was cancelled. Preview again.');
+    const reservedBytes = estimate(upload.plan);
+    const insufficient = await reserve({ reservedBytes, total: rows.length }, session);
+    if (insufficient) fail(409, insufficient);
     if (warning) fail(409, warning);
     const totals = count(rows);
     if (!totals.ready || !projectKey) fail(400, 'Resolve validation errors before confirming.');
     const [job] = await Job.create([{
       ...source, name, project: new mongoose.Types.ObjectId(), state: 'queued', sessionVersion: user.sessionVersion,
-      mapping, total: rows.length, totals, digest, expiresAt: new Date(Date.now() + 86400000),
+      mapping, reservedBytes, total: rows.length, totals, digest, expiresAt: new Date(Date.now() + 86400000),
     }], { session });
     for (let i = 0; i < rows.length; i += 200) {
       const part = rows.slice(i, i + 200).map(row => {
         const { number, key, outcome, reasons, unresolved } = row;
         const item = { job: job._id, project: job.project, site: job.site, projectKey, number, key, outcome, reasons, unresolved };
+        if (row.data?.originalKey !== undefined) item.originalKey = row.data.originalKey;
         if (outcome === 'ready') Object.assign(item, {
           issue: new mongoose.Types.ObjectId(), sourceId: row.sourceId, hash: signature(row), data: row.data,
         });
@@ -126,6 +134,7 @@ async function enqueue(user, upload, warning) {
     return transaction(async (session) => {
       const prior = await Job.findOne(source).session(session);
       if (!prior) throw error;
+      await verifyTicket(user, upload, source, session);
       return compare(prior, user, upload, session);
     });
   }
@@ -133,7 +142,8 @@ async function enqueue(user, upload, warning) {
 
 async function discard(job, session) {
   await Row.deleteMany({ job: job._id }, { session });
-  job.set({ state: 'cancelled', active: false, mapping: undefined, expiresAt: undefined, message: undefined });
+  await invalidate(job, session);
+  job.set({ state: 'cancelled', reservedBytes: undefined, active: false, mapping: undefined, expiresAt: undefined, message: undefined });
   await job.save({ session });
 }
 

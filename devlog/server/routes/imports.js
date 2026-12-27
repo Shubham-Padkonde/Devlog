@@ -2,7 +2,7 @@ const path = require('node:path');
 const { Router } = require('express');
 const { z } = require('zod');
 const { id, fail } = require('../services/access');
-const { upload, verifyTicket, ticket, canImport, pending, capacity } = require('../services/importPlan');
+const { upload, ticket, canImport, pending, capacity, reserve } = require('../services/importPlan');
 const { count, enqueue, summary, summaryFields, scope, transaction, receipt, owned, discard, rollback } =
   require('../services/importLedger');
 const Job = require('../models/ImportJob');
@@ -24,13 +24,12 @@ module.exports = function imports(worker) {
     if (!await canImport(req.user._id)) fail(403, 'Only project owners can import.');
     const input = await upload(req);
     const preview = req.path === '/preview';
-    if (!preview) input.approval = verifyTicket(req.user, input);
     const prior = input.plan.projectKey && await Job.findOne(scope(req.user, input)).select('state').lean();
     const totals = count(input.plan.rows);
     const warning = !totals.ready || !input.plan.projectKey ? 'Map valid issues before confirming.'
-      : prior ? '' : await capacity(input.plan);
+      : prior || !preview ? '' : await capacity(input.plan);
     if (preview) return res.json({
-      ...input.plan, token: ticket(req.user, input.digest, prior), totals,
+      ...input.plan, token: await ticket(req.user, input.digest, prior, scope(req.user, input)), totals,
       canConfirm: !warning, warning, compareOnly: !!prior && ['completed', 'rolledBack'].includes(prior.state),
     });
     const job = await enqueue(req.user, input, warning);
@@ -53,6 +52,8 @@ module.exports = function imports(worker) {
         await job.save({ session });
       } else {
         if (!await canImport(req.user._id, session)) fail(403, 'Only owners can resume an import.');
+        const warning = await reserve(job, session);
+        if (warning) fail(409, warning);
         job.set({ state: 'queued', message: undefined, sessionVersion: req.user.sessionVersion });
         await job.save({ session });
       }

@@ -8,6 +8,7 @@ const schema = new mongoose.Schema({
   site: String,
   projectKey: String,
   key: String,
+  originalKey: String,
   // Only valid source identities reserve keys. Invalid rows still get receipts.
   sourceId: String,
   hash: String,

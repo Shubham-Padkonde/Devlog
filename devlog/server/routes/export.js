@@ -1,3 +1,5 @@
+const { createHash } = require('node:crypto');
+const { addBytes, csvWarning } = require('../services/exportLimits');
 const mongoose = require('mongoose');
 const { z } = require('zod');
 const { projectFor, fail } = require('../services/access');
@@ -7,7 +9,6 @@ const Comment = require('../models/Comment');
 const User = require('../models/User');
 
 const formats = z.strictObject({ format: z.enum(['json', 'csv']) });
-const maxBytes = 64 * 1024 * 1024;
 const headings = [
   'DevLog CSV', 'Issue key', 'Issue id', 'Original key', 'Summary', 'Description', 'Status',
   'Issue Type', 'Priority', 'Assignee', 'Reporter', 'Due date', 'Created', 'Updated', 'Resolved',
@@ -30,7 +31,7 @@ async function layout(project, csv, session) {
   const entries = await Issue.aggregate([
     { $match: { project } },
     { $project: {
-      issueId: 1, originalKey: 1,
+      issueId: 1, originalKey: 1, sourceAssigneeId: 1, sourceReporterId: 1,
       labels: { $size: { $ifNull: ['$labels', []] } },
       comments: { $ifNull: ['$commentCount', { $size: { $ifNull: ['$comments', []] } }] },
     } },
@@ -46,7 +47,11 @@ async function layout(project, csv, session) {
     labels = Math.max(labels, item.labels);
     comments = Math.max(comments, item.comments);
   }
-  if (csv && headings.length + labels + comments > 128) {
+  // Omit wholly empty ID columns so existing wide exports still fit.
+  const ids = [
+    ['Assignee ID', 'sourceAssigneeId'], ['Reporter ID', 'sourceReporterId'],
+  ].filter(([, field]) => entries.some(item => item[field]));
+  if (csv && headings.length + ids.length + labels + comments > 128) {
     fail(413, 'This project needs more than 128 CSV columns. Download JSON for all comments and labels.');
   }
   function key(id) {
@@ -54,27 +59,27 @@ async function layout(project, csv, session) {
     if (!value) fail(409, 'An issue link needs repair before export.');
     return value;
   }
-  return { key, labels, comments };
+  return { key, labels, comments, ids };
 }
 
 async function build(req, format, session) {
   const project = await projectFor(req.user, req.params.id, true, session);
   const scope = { project: project._id };
   const csv = format === 'csv';
-  const { key, labels, comments } = await layout(project._id, csv, session);
+  const { key, labels, comments, ids } = await layout(project._id, csv, session);
   const members = await User.find({ _id: { $in: project.members } }).select('name').lean().session(session);
   const names = new Map(members.map((person) => [String(person._id), person.name]));
   const nameOf = (id) => id ? names.get(String(id)) || 'Former member' : null;
   const workflow = columns(project).map(({ id, name, category, wip }) => ({ id, name, category, wip }));
   const info = { name: project.name, description: project.description, workflow, labels: labelsOf(project) };
+  const totals = { comments: 0, links: 0 };
   const parts = [];
   let size = 0;
   function append(text) {
-    size += Buffer.byteLength(text);
-    if (size > maxBytes) fail(413, 'Project export exceeds 64 MiB.');
+    size = addBytes(size, text);
     parts.push(Buffer.from(text));
   }
-  if (csv) append(line([...headings, ...Array(labels).fill('Labels'), ...Array(comments).fill('Comment')]));
+  if (csv) append(line([...headings, ...ids.map(([title]) => title), ...Array(labels).fill('Labels'), ...Array(comments).fill('Comment')]));
   else append('{"format":1,"project":' + JSON.stringify(info) + ',"issues":[');
 
   // Read both streams in issue-ID order. No per-issue comment queries and no
@@ -93,6 +98,7 @@ async function build(req, format, session) {
         type: issue.type || 'Task', priority: issue.priority, labels: tags, due: issue.due || '',
         assignee: nameOf(issue.assignee), reporter: issue.reporterMapped === false ? null : nameOf(issue.reporter),
         sourceAssignee: issue.sourceAssignee, sourceReporter: issue.sourceReporter,
+        sourceAssigneeId: issue.sourceAssigneeId, sourceReporterId: issue.sourceReporterId,
         reporterMapped: issue.reporterMapped, sourceCreated: issue.sourceCreated,
         sourceUpdated: issue.sourceUpdated, sourceResolved: issue.sourceResolved,
         createdAt: issue.createdAt, updatedAt: issue.updatedAt,
@@ -119,18 +125,24 @@ async function build(req, format, session) {
         }
       }
       if (csv) {
+        totals.comments += cells.length;
+        totals.links += card.blockedBy.length + Number(!!card.parent);
         append(line([
           1, key(issue._id), issue.issueId, issue.originalKey, card.title, card.description, lane.name,
-          card.type, card.priority, card.assignee || card.sourceAssignee, card.reporter || card.sourceReporter,
+          card.type, card.priority,
+          // An old Jira ID belongs to its source name, even after reassignment.
+          card.sourceAssigneeId ? card.sourceAssignee : card.assignee || card.sourceAssignee,
+          card.sourceReporterId ? card.sourceReporter : card.reporter || card.sourceReporter,
           card.due, card.sourceCreated || card.createdAt?.toISOString(), card.sourceUpdated || card.updatedAt?.toISOString(),
           card.sourceResolved, card.parent, card.blockedBy.join(','),
+          ...ids.map(([, field]) => card[field]),
           ...tags, ...Array(labels - tags.length).fill(''), ...cells, ...Array(comments - cells.length).fill(''),
         ]));
       } else append(']}');
     }
     if (await external.next()) fail(409, 'A discussion needs repair before export.');
     if (!csv) append(']}');
-    return Buffer.concat(parts, size);
+    return { file: Buffer.concat(parts, size), totals };
   } finally {
     await external.close();
   }
@@ -139,11 +151,22 @@ async function build(req, format, session) {
 module.exports = async function exportProject(req, res) {
   const { format } = formats.parse(req.query);
   // A transaction may retry. Send the attachment only after one complete read.
-  const file = await mongoose.connection.transaction((session) => build(req, format, session), {
+  const { file, totals } = await mongoose.connection.transaction((session) => build(req, format, session), {
     readConcern: { level: 'snapshot' },
   });
-  res.set('Cache-Control', 'private, no-store')
-    .attachment('devlog-' + req.params.id + '.' + format)
+  res.set('Cache-Control', 'private, no-store');
+  if (format === 'csv') {
+    // The first incompatible request sends no attachment. If the board changes
+    // between warning and confirmation, get consent again for the new bytes.
+    const digest = createHash('sha256').update(file).digest('hex');
+    if (req.get('X-DevLog-Accept-CSV') !== digest) {
+      const reason = await csvWarning(file, totals);
+      if (reason) return res.status(422).json({
+        message: 'This CSV cannot be fully re-imported as is. ' + reason, digest,
+      });
+    }
+  }
+  res.attachment('devlog-' + req.params.id + '.' + format)
     .type(format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8')
     .send(file);
 };

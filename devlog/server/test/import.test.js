@@ -247,6 +247,80 @@ test('identical source numbers on two sites have separate identities and deleted
   assert.equal(await Project.countDocuments({ _id: { $in: [first.project, second.project] } }), 0);
 });
 
+test('deletion invalidates every original preview but a new explicit import can proceed', async () => {
+  const csv = 'Issue key,Issue id,Summary\nVIA-1,620,Take a walk';
+  const initial = await preview(csv);
+  const alsoOpen = await preview(csv);
+  const submit = ticket => send(owner.api, 'confirm', { ...options, token: ticket.token }, csv);
+  const project = (await finish((await submit(initial).expect(202)).body)).project;
+  await owner.api.delete('/api/projects/' + project).send({ expectedRevision: 1 }).expect(204);
+  await submit(initial).expect(409);
+  await submit(alsoOpen).expect(409);
+  assert.equal(await Job.countDocuments({ projectKey: 'VIA' }), 0);
+  const again = await finish((await submit(await preview(csv)).expect(202)).body);
+  assert.notEqual(again.project, project);
+  await submit(initial).expect(409);
+  await owner.api.delete('/api/projects/' + again.project).send({ expectedRevision: 1 }).expect(204);
+  const marker = await Receipt.findOne({ _id: /^jira:/ }).lean();
+  assert(marker?.created instanceof Date);
+  assert(!JSON.stringify(marker).includes(site));
+});
+
+test('concurrent sources share a recovery budget and capacity is checked again on resume and publish', async () => {
+  const one = fixture(180, 'BUD');
+  const two = fixture(180, 'GET');
+  const a = await preview(one);
+  const b = await preview(two);
+  const estimate = Buffer.byteLength(JSON.stringify(a)) * 2 + a.rows.length * 1600;
+  const { dataSize } = await mongoose.connection.db.stats();
+  const config = process.env;
+  config.DEVLOG_IMPORT_VERIFIED_AT = new Date().toISOString();
+  const room = String(Math.ceil((dataSize + 1.5 * estimate) / 0.8));
+  config.DEVLOG_IMPORT_CAPACITY_BYTES = room;
+  try {
+    const start = (token, csv) => send(owner.api, 'confirm', { ...options, token }, csv);
+    const runs = await Promise.all([start(a.token, one), start(b.token, two)]);
+    assert.deepEqual(runs.map(r => r.status).sort(), [202,409]);
+    const job = runs.find(r => r.status === 202).body;
+    assert.equal(await Job.countDocuments({ state: 'queued' }), 1);
+    await runBatch(job._id);
+    await control(job, 'pause').expect(200);
+    config.DEVLOG_IMPORT_CAPACITY_BYTES = '100';
+    await control(job, 'resume').expect(409);
+    assert.equal((await inspect(job)).state, 'paused');
+    config.DEVLOG_IMPORT_CAPACITY_BYTES = room;
+    await control(job, 'resume').expect(200);
+    await runBatch(job._id);
+    config.DEVLOG_IMPORT_CAPACITY_BYTES = '100';
+    await runBatch(job._id);
+    assert.equal((await inspect(job)).state, 'paused');
+    assert(!await Project.exists({ _id: job.project }));
+    config.DEVLOG_IMPORT_CAPACITY_BYTES = room;
+    await control(job, 'cancel').expect(200);
+    const next = runs[0].status === 202 ? await start(b.token, two) : await start(a.token, one);
+    assert.equal(next.status, 202);
+    await control(next.body, 'cancel').expect(200);
+  } finally {
+    delete config.DEVLOG_IMPORT_VERIFIED_AT;
+    delete config.DEVLOG_IMPORT_CAPACITY_BYTES;
+  }
+});
+
+test('a partial export identifies absent source IDs separately and keeps their live destinations', async () => {
+  const csv = 'Issue key,Issue id,Summary\nREP-1,101,One\nREP-2,102,Two\nREP-3,103,Three';
+  const complete = await finish(await confirm(csv));
+  const partial = csv.replace('REP-2,102,Two\n','').replace('REP-3','REP-4');
+  const plan = await preview(partial);
+  const compared = (await send(owner.api,'confirm',{ ...options, token: plan.token },partial).expect(200)).body;
+  assert.equal(compared.rows.length, 2);
+  assert.equal(compared.totals.unchanged, 1);
+  assert.equal(compared.totals.conflict, 1);
+  assert.equal(compared.totals.missing, 1);
+  assert.deepEqual(compared.missing.map(r=>[r.key, r.issueId]), [['REP-2', complete.rows[1].issueId]]);
+  assert.equal(await Issue.countDocuments({ project: complete.project }), 3);
+  await owner.api.delete('/api/projects/' + complete.project).send({ expectedRevision: 1 }).expect(204);
+});
+
 test('1,000 rows survive restart, two confirmations, competing workers, receipt expiry, edited replay and recovery', { timeout: 120000 }, async () => {
   const csv = fixture(1000);
   const previewed = await preview(csv);

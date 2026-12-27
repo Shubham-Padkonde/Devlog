@@ -414,7 +414,9 @@ export function IssueDrawer({ id, close }) {
             <time>{issue.due || 'No due date'}</time>
             <span>Reporter</span>
             <strong>
-              {issue.reporterMapped === false ? (issue.sourceReporter || 'Unmapped') + ' · Jira' : issue.reporter?.name || 'Unknown'}
+              {issue.reporterMapped === false
+                ? (issue.sourceReporter || issue.sourceReporterId || 'Unmapped') + (issue.originalKey ? ' · Jira' : '')
+                : issue.reporter?.name || 'Unknown'}
             </strong>
           </div>
           {issue.originalKey && (
@@ -422,8 +424,10 @@ export function IssueDrawer({ id, close }) {
               <summary>Jira history · {issue.originalKey}</summary>
               <p>Names and dates from the CSV are historical. They do not represent activity in DevLog.</p>
               <dl>
-                <dt>Assignee</dt><dd>{issue.sourceAssignee || 'Unassigned'}</dd>
+                <dt>Assignee</dt><dd>{issue.sourceAssignee || (issue.sourceAssigneeId ? 'Unknown name' : 'Unassigned')}</dd>
+                {issue.sourceAssigneeId && <><dt>Assignee ID</dt><dd>{issue.sourceAssigneeId}</dd></>}
                 <dt>Reporter</dt><dd>{issue.sourceReporter || 'Unknown'}</dd>
+                {issue.sourceReporterId && <><dt>Reporter ID</dt><dd>{issue.sourceReporterId}</dd></>}
                 {[['Created', issue.sourceCreated], ['Updated', issue.sourceUpdated], ['Resolved', issue.sourceResolved]]
                   .map(([label, value]) => value && (
                     <div key={label}>

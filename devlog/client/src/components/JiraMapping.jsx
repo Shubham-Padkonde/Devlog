@@ -10,6 +10,10 @@ const groups = {
   priorities: 'Priorities',
 };
 const size = 15;
+const sourceLabel = ({ source, accountId }) => {
+  if (!accountId) return source || 'Blank';
+  return (source === accountId ? '' : source + ' · ') + 'Jira ID ' + accountId;
+};
 
 function Section({ label, items, children, open = false, note, accept }) {
   const [page, select] = useState(0);
@@ -29,7 +33,7 @@ function Section({ label, items, children, open = false, note, accept }) {
 
 export default function JiraMapping({ plan, options, update, user }) {
   const columns = options.columns || plan.columns;
-  const ignored = columns.filter((field) => field === 'ignore').length;
+  const ignored = columns.filter((field, index) => field === 'ignore' && index !== plan.aliasColumn).length;
   const remapped = columns.some((value, i) => plan.columns[i] !== value);
   const targets = {
     people: { unmapped: 'Unmapped', me: 'Me · ' + user.name },
@@ -52,7 +56,8 @@ export default function JiraMapping({ plan, options, update, user }) {
         {(header, i) => (
           <div className="mapping-row" key={i}>
             <span><small>{i + 1}</small> {header || 'Untitled column'}</span>
-            {plan.locked?.[i] ? <span className="mapping-locked">Skipped · protected or unsupported</span> : (
+            {i === plan.aliasColumn ? <span className="mapping-locked">Historical Jira alias</span>
+              : plan.locked?.[i] ? <span className="mapping-locked">Skipped · protected or unsupported</span> : (
               <select aria-label={'Column ' + (i + 1) + ' ' + header}
                 value={columns[i]} onChange={(event) => setColumn(i, event.target.value)}>
                 {plan.fields.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
@@ -65,13 +70,13 @@ export default function JiraMapping({ plan, options, update, user }) {
         Changing columns resets those choices.</p> : Object.entries(groups).map(([group, label]) => (
         <Section label={label} key={group} items={options[group] || plan[group]}
           note={group === 'people'
-            ? 'Only map your own identity to yourself. Unmapped assignees stay unassigned. Historical names remain text.'
+            ? 'Only map your own Jira account to yourself. Check the ID when names match. Unmapped assignees stay unassigned.'
             : group === 'statuses' ? 'Choose a column name and reporting category for each Jira status.'
               : 'Check the proposed values, including defaults for unfamiliar names.'}
           accept={group !== 'people' && !options[group] && (() => update({ ...options, [group]: plan[group] }))}>
           {(item, i) => (
             <div className="mapping-row" key={i}>
-              <span>{item.source || 'Blank'}</span>
+              <span>{sourceLabel(item)}</span>
               {group === 'statuses' ? (
                 <div className="mapping-lane">
                   <input required maxLength={40} aria-label={'Column for ' + item.source} value={item.name}
@@ -82,7 +87,7 @@ export default function JiraMapping({ plan, options, update, user }) {
                   </select>
                 </div>
               ) : (
-                <select aria-label={label + ' · ' + item.source} value={item.target}
+                <select aria-label={label + ' · ' + sourceLabel(item)} value={item.target}
                   onChange={(event) => setEntry(group, i, { target: event.target.value })}>
                   {Object.entries(targets[group]).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
                 </select>

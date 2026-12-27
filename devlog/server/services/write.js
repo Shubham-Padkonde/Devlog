@@ -24,6 +24,8 @@ async function history({ project, events = [], deletedProject, deletedIssue }, a
       await ImportRow.updateOne(filter, { $set: { outcome: 'deleted' } }, { session });
     }
     if (deletedProject) {
+      const source = await ImportJob.findOne(filter).select('owner site projectKey').session(session).lean();
+      if (source) await require('./importPlan').invalidate(source, session);
       await ImportRow.deleteMany(filter, { session });
       await ImportJob.deleteMany(filter, { session });
       await SavedView.deleteMany(filter, { session });

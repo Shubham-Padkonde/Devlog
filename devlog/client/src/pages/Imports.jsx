@@ -138,6 +138,13 @@ function Receipt({ id, comparison }) {
             {!comparison && <JobActions job={job} reload={query.refetch} />}
           </div>
           <ImportReport rows={job.rows} project={project._id} />
+          {!!job.missing?.length && (
+            <>
+              <p className="transfer-callout">These earlier identities have no validated match in this upload.
+                Check the export filters and rejected rows. DevLog left the original work unchanged.</p>
+              <ImportReport rows={job.missing} project={project._id} absent />
+            </>
+          )}
         </>
       ) : state === 'cancelled' ? (
         <p>Staged rows discarded. No project was created.</p>

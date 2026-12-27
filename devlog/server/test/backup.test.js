@@ -11,6 +11,8 @@ const { execFile } = require('node:child_process');
 const mongoose = require('mongoose');
 const { MongoMemoryReplSet } = require('mongodb-memory-server-core');
 const { start } = require('../backup');
+const { fixture, send } = require('../scripts/import-fixture');
+const { runBatch } = require('../services/importWorker');
 
 async function signIn(app, credentials) {
   const api = request.agent(app.app).set('X-DevLog', '1');
@@ -64,6 +66,85 @@ async function teamwork(project, issues, ownerLogin, reviewerLogin, reviewer, gu
   }
 }
 
+// Use the real parser, staging transactions and worker. Leave a second job
+// halfway through so recovery exercises raw data as well as prepared rows.
+async function transfer(api, key, size, status) {
+  const csv = fixture(size, key);
+  const options = { site: 'rehearsal.example.test', name: 'Catalog ' + key };
+  const { body: plan } = await send(api, 'preview', options, csv).expect(200);
+  assert.equal(plan.canConfirm, true, plan.warning);
+  assert.equal(plan.compareOnly, status === 200);
+  const { body } = await send(api, 'confirm', { ...options, token: plan.token }, csv).expect(status);
+  return body;
+}
+
+async function transfers(credentials) {
+  const source = await require('../app').createApp({ redisUrl: null, processImports: false });
+  try {
+    const owner = await signIn(source, credentials);
+    const job = await transfer(owner, 'CAT', 1000, 202);
+    for (let i = 0; i < 11; i++) await runBatch(job._id);
+    const { body: receipt } = await owner.get('/api/imports/' + job._id).expect(200);
+    assert.equal(receipt.state, 'completed');
+    assert.equal(receipt.rows.length, 1000);
+    assert.equal(receipt.totals.imported, 997);
+    const staged = await transfer(owner, 'FUT', 150, 202);
+    await runBatch(staged._id);
+    const { body: progress } = await owner.get('/api/imports/' + staged._id).expect(200);
+    assert.equal(progress.state, 'processing');
+    assert.equal(progress.processed, 100);
+    return { receipt, staged };
+  } finally {
+    await source.close();
+  }
+}
+
+async function checkTransfers(api, outsider, counts, { receipt, staged }) {
+  const url = '/api/imports/' + receipt._id;
+  await outsider.get(url).expect(404);
+  assert.deepEqual((await api.get(url).expect(200)).body, receipt);
+  const projectId = receipt.project;
+  const { body: board } = await api.get('/api/issues/board').query({ projectId }).expect(200);
+  assert.equal(Object.values(board.counts).reduce((a, b) => a + b, 0), 997);
+  const read = async (n) => (await api.get('/api/issues/' + receipt.rows[n - 1].issue).expect(200)).body;
+  const [parent, child, blocked, discussion] = await Promise.all([1, 2, 3, 10].map(read));
+  assert.equal(child.relations.parent.issueId, parent.issueId);
+  assert.equal(blocked.relations.blockedBy[0].issueId, child.issueId);
+  assert.equal(receipt.rows[9].sourceId, 'id:90010');
+  assert.equal(discussion.originalKey, 'CAT-10');
+  assert.match(discussion.sourceResolved, /^2020-04-13/);
+  assert.deepEqual(discussion.comments.map((c) => c.text), ['First reply', 'Second reply']);
+  assert(discussion.comments.every((c) => c.imported));
+  const { body: matches } = await api.post('/api/search').send({ q: 'CAT-10' }).expect(200);
+  assert(matches.issues.some((card) => card._id === discussion._id));
+  const before = await counts();
+  const replay = await transfer(api, 'CAT', 1000, 200);
+  assert.equal(replay.project, projectId);
+  assert.equal(replay.totals.unchanged, 997);
+  assert.equal(replay.totals.conflict, 0);
+  assert.deepEqual(replay.rows.map((r) => r.issueId), receipt.rows.map((r) => r.issueId));
+  assert.deepEqual(await counts(), before);
+  assert.deepEqual((await api.get(url).expect(200)).body, receipt);
+  // Replays after an edit must preserve the recovered comment thread.
+  const note = 'Decision after recovery';
+  await api.post('/api/issues/' + discussion._id + '/comments').send({ text: note }).expect(200);
+  const edited = await transfer(api, 'CAT', 1000, 200);
+  assert.equal(edited.totals.unchanged, 996);
+  assert.equal(edited.rows[9].outcome, 'conflict');
+  assert.deepEqual((await read(10)).comments.map((c) => c.text), ['First reply', 'Second reply', note]);
+  const pending = '/api/imports/' + staged._id;
+  assert.equal((await api.get(pending).expect(200)).body.state, 'paused');
+  await api.get('/api/projects/' + staged.project).expect(404);
+  await api.post(pending + '/resume').send({}).expect(200);
+  await runBatch(staged._id);
+  await runBatch(staged._id);
+  const { body: resumed } = await api.get(pending).expect(200);
+  assert.equal(resumed.state, 'completed');
+  assert.equal(resumed.totals.imported, 147);
+  assert.equal((await transfer(api, 'FUT', 150, 200)).totals.unchanged, 147);
+  return resumed.totals.imported;
+}
+
 // A raw worker archive bypasses restore-snapshot.js. Exercise the isolated
 // target-only expiry step in docs/operations.md before opening API access.
 async function expireInvitations(target, invite) {
@@ -79,13 +160,13 @@ async function expireInvitations(target, invite) {
   );
   assert.equal(result.modifiedCount, 1);
   assert.equal(await projects.countDocuments(pending), 0);
-  const [expired] = (await projects.findOne()).invitations;
+  const [expired] = (await projects.findOne({ 'invitations._id': new mongoose.Types.ObjectId(invite._id) })).invitations;
   assert.equal(String(expired._id), invite._id);
   assert.deepEqual(expired.expiresAt, restoredAt);
 }
 
 test(
-  'queued backup above 8 MiB restores an indexed board, discussions, workflow, links, views and reviews',
+  'queued backup above 8 MiB restores boards, discussions, workflow, links, views, reviews and resumable imports',
   {
     skip: !process.env.TEST_REDIS_URL || !process.env.TEST_BACKUP,
     timeout: 90000,
@@ -141,14 +222,18 @@ test(
     });
     const { path: projectPath, card, blocker, lane, invite, shared, key, message, detail } =
       await teamwork(project, issues, credentials, reviewerLogin, reviewer, guest);
-    // All writers are stopped throughout the dump and restore.
-    const counts = async () => Promise.all(models.map((model) => model.countDocuments()));
-    const expected = await counts();
-    // This board predates imports. Restoring it also recreates empty ledger indexes.
     const ledger = ['importjobs', 'importrows'];
-    for (const [i, model] of models.entries()) {
-      assert.equal(expected[i] === 0, ledger.includes(model.collection.collectionName));
-    }
+    for (const name of ledger) assert.equal(await db.collection(name).countDocuments(), 0);
+    const migration = await transfers(credentials);
+    // All writers are stopped throughout the dump and restore.
+    const counts = async () => Object.fromEntries(await Promise.all(
+      models.map(async (model) => [model.collection.collectionName, await model.countDocuments()])
+    ));
+    const expected = await counts();
+    for (const name of ['users', 'projects', 'issues', 'sequences', 'receipts', 'activities',
+      'reviews', 'comments', 'savedviews']) assert(expected[name] > 0, name);
+    assert.equal(expected.importjobs, 2);
+    assert.equal(expected.importrows, 1150);
     service = await start({
       redisUrl: process.env.TEST_REDIS_URL,
       uri,
@@ -162,7 +247,7 @@ test(
     const [, result] = await completed;
     const file = path.join(directory, result.archive);
     const bytes = (await fs.stat(file)).size;
-    t.diagnostic(issues.length + ' issues, compressed archive bytes ' + bytes);
+    t.diagnostic(issues.length + ' native issues, 997 imported, 150 staged rows, compressed archive bytes ' + bytes);
     assert(bytes > 8 * 1024 * 1024);
     await promisify(execFile)('mongorestore', [
       '--uri=' + repl.getUri(),
@@ -173,6 +258,14 @@ test(
       '--nsTo=restored.*',
     ]);
     const target = mongoose.connection.client.db('restored');
+    for (const name of ledger) {
+      const records = (database) => database.collection(name).find().sort({ _id: 1 }).toArray();
+      assert.deepEqual(await records(target), await records(db));
+    }
+    const active = { state: { $in: ['queued', 'processing'] } };
+    const pause = await target.collection('importjobs').updateMany(active, { $set: { state: 'paused' } });
+    assert.equal(pause.modifiedCount, 1);
+    assert.equal(await db.collection('importjobs').countDocuments(active), 1);
     await expireInvitations(target, invite);
     const original = await db.collection('projects').findOne({ _id: project._id });
     assert.equal(original.invitations[0].expiresAt.toISOString(), invite.expiresAt);
@@ -183,6 +276,8 @@ test(
     const restored = mongoose.connection.db;
     assert((await restored.collection('importjobs').indexes()).some((i) => i.unique && i.key.project));
     assert((await restored.collection('importrows').indexes()).some((i) => i.unique && i.key.job && i.key.number));
+    assert((await restored.collection('importrows').indexes()).some((i) =>
+      i.unique && i.key.project && i.key.site && i.key.projectKey && i.key.sourceId));
     assert((await restored.collection('reviews').indexes()).some((i) =>
       i.unique && i.key.issue && i.key.reviewer && i.partialFilterExpression.status === 'open'));
     assert((await restored.collection('comments').indexes()).some((i) => i.unique && i.key.issue && i.key.position));
@@ -201,7 +296,7 @@ test(
 
     Object.assign(process.env, { JWT_SECRET: randomUUID(), MONGO_URI: restoredUri });
     await initialize();
-    restoredApp = await require('../app').createApp({ redisUrl: null });
+    restoredApp = await require('../app').createApp({ redisUrl: null, processImports: false });
     const api = await signIn(restoredApp, credentials);
     const member = await signIn(restoredApp, reviewerLogin);
     const outsider = await signIn(restoredApp, guestLogin);
@@ -255,7 +350,8 @@ test(
     const { body: reply } = await member.post(card + '/comments').send({ text: 'Fixed' }).expect(200);
     assert.equal(reply.commentCount, 22);
     assert.equal(reply.comments.at(-1).position, 21);
+    const resumed = await checkTransfers(api, outsider, counts, migration);
     const { body: created } = await api.post('/api/issues').send({ projectId, title: 'After restore' }).expect(201);
-    assert.equal(created.issueId, 'DL-' + (876 + issues.length));
+    assert.equal(created.issueId, 'DL-' + (876 + issues.length + migration.receipt.totals.imported + resumed));
   }
 );

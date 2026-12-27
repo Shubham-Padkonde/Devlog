@@ -6,7 +6,7 @@ const Project = require('../models/Project');
 const Comment = require('../models/Comment');
 const User = require('../models/User');
 const { transaction, discard } = require('./importLedger');
-const { canImport, pending } = require('./importPlan');
+const { canImport, pending, reserve } = require('./importPlan');
 
 const batchSize = 100;
 const runnable = ['queued', 'processing'];
@@ -29,11 +29,12 @@ async function prepare(job, session) {
     const blocked = data.category !== 'done' &&
       deps.some(target => (target.data?.category ?? target.prepared.card.category) !== 'done');
     const card = {
-      _id: issue, originalKey: key, title: data.title, description: data.description,
+      _id: issue, originalKey: (data.originalKey ?? key) || undefined, title: data.title, description: data.description,
       type: data.type, priority: data.priority, labels: data.labels, label: data.labels[0] || '',
       due: data.due, status: data.status, category: data.category, project: job.project,
       reporter: job.owner, reporterMapped: data.reporter === 'me',
       assignee: data.assignee === 'me' ? job.owner : null,
+      sourceAssigneeId: data.sourceAssigneeId, sourceReporterId: data.sourceReporterId,
       sourceAssignee: data.sourceAssignee, sourceReporter: data.sourceReporter,
       sourceCreated: data.created, sourceUpdated: data.updated, sourceResolved: data.resolved,
       order: number, contentVersion: 0, __v: 0, parent: data.parent ? byKey.get(data.parent).issue : null,
@@ -52,6 +53,12 @@ async function prepare(job, session) {
 // numbers and makes a private board and its entire discussion visible. It is
 // bounded by the file/row limits. A crash aborts all writes in this step.
 async function publish(job, session) {
+  const warning = await reserve(job, session);
+  if (warning) {
+    job.set({ state: 'paused', message: warning });
+    await job.save({ session });
+    return;
+  }
   const { workflow, labels } = job.mapping;
   const now = new Date();
   const total = job.totals.ready;
@@ -97,7 +104,7 @@ async function publish(job, session) {
   // invitations, or mentions are synthesized from source material.
   job.set({
     totals: { ...job.totals, ready: 0, imported: total }, expiresAt: undefined,
-    state: 'completed', sessionVersion: undefined,
+    state: 'completed', sessionVersion: undefined, reservedBytes: undefined,
   });
   await job.save({ session });
   return { project: String(job.project), owner: String(job.owner) };

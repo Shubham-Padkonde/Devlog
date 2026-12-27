@@ -17,6 +17,7 @@ const schema = new mongoose.Schema({
   processed: { type: Number, default: 0 },
   totals: Mixed,
   mapping: Mixed,
+  reservedBytes: Number,
   message: String,
   expiresAt: Date,
 }, { timestamps: true, versionKey: false, minimize: false });

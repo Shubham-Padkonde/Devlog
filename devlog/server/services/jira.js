@@ -83,7 +83,8 @@ async function readCsv(stream, receive, checkTime) {
 const titles = {
   key: 'Issue key', id: 'Issue ID', title: 'Summary', description: 'Description',
   status: 'Status', priority: 'Priority', type: 'Issue type', label: 'Label',
-  assignee: 'Assignee', reporter: 'Reporter', parent: 'Parent', blockedBy: 'Is blocked by',
+  assignee: 'Assignee', assigneeId: 'Assignee ID', reporter: 'Reporter', reporterId: 'Reporter ID',
+  parent: 'Parent', blockedBy: 'Is blocked by',
   blocks: 'Blocks', comment: 'Comment', created: 'Created', updated: 'Updated',
   resolved: 'Resolved', due: 'Due date', ignore: 'Skip',
 };
@@ -92,6 +93,7 @@ const names = new Map(fields.map(({ id, name }) => [name.toLowerCase(), id]));
 for (const [id, aliases] of Object.entries({
   key: ['work item key', 'key'], id: ['work item id', 'id'], title: ['title'],
   type: ['work type', 'work item type', 'type'], label: ['labels'],
+  assigneeId: ['assignee account id', 'assignee accountid'], reporterId: ['reporter account id', 'reporter accountid'],
   parent: ['parent id', 'parent key', 'parent issue key', 'epic link'],
   blockedBy: ['blocked by', 'blockedby', 'inward issue link blocks', 'inward issue link is blocked by'],
   blocks: ['outward issue link blocks'], comment: ['comments'],
@@ -113,7 +115,7 @@ const optionsSchema = z.strictObject({
   })).max(100).optional(),
   types: z.array(target(typeOptions)).max(100).optional(),
   priorities: z.array(target(priorityOptions)).max(100).optional(),
-  people: z.array(target(['me', 'unmapped'])).max(500).optional(),
+  people: z.array(target(['me', 'unmapped']).extend({ accountId: source.optional() })).max(500).optional(),
 });
 
 function layout(headers, requested) {
@@ -122,6 +124,8 @@ function layout(headers, requested) {
   const seen = new Set();
   const headings = headers.map(normalized);
   const devlog = headings.includes('devlog csv');
+  if (devlog && headings.filter(name => name === 'original key').length > 1)
+    invalid('Keep only one Original key column.');
   return headings.map((name, i) => {
     const original = names.get(name);
     const restricted = /securit|visibil|visible|restrict|confidential|private|internal|permission|sensitive|\b(groups?|roles?|audience|acl)\b/.test(name);
@@ -170,7 +174,13 @@ function stage(cells, number, bad, schema) {
     let value = cells[i];
     if (marked && /^'[\s\p{Cc}\p{Cf}]*[=+@'\-\t\r\n＝＋－＠]/u.test(value)) value = value.slice(1);
     value = value.trim();
-    if (!value || marker || (marked && alias)) continue;
+    if (marked && alias) {
+      // A blank alias identifies a native card. Parent and blocker references
+      // always use the file's Issue key, even when an alias matches another row.
+      values.originalKey = value.toUpperCase();
+      continue;
+    }
+    if (!value || marker) continue;
     const privateComment = (original === 'comment' || field === 'comment') &&
       /(?:visibility|restricted(?: to)?|group|role|private|internal)["']?\s*[:=]|\[(?:private|internal|restricted)\]/i.test(value);
     if ((restricted && !/^(public|everyone|all users|unrestricted)$/i.test(value)) || privateComment) {
@@ -189,10 +199,11 @@ function stage(cells, number, bad, schema) {
     if (values.id && !idPattern.test(values.id)) reject(row, 'Invalid source issue ID.');
     else row.sourceId = values.id ? 'id:' + values.id : 'key:' + key;
   }
+  if (values.originalKey && !keyPattern.test(values.originalKey)) reject(row, 'Invalid original issue key.');
   if (!values.title || values.title.length > 200) reject(row, 'Summary must contain 1–200 characters.');
   if (values.description?.length > 6000) reject(row, 'Description exceeds 6,000 characters.');
   if (values.label?.some((s) => s.length > 30)) reject(row, 'Labels cannot exceed 30 characters.');
-  if (['status', 'type', 'priority', 'assignee', 'reporter'].some((key) => values[key]?.length > 160)) {
+  if (['status', 'type', 'priority', 'assignee', 'reporter', 'assigneeId', 'reporterId'].some((key) => values[key]?.length > 160)) {
     reject(row, 'A mapping value exceeds 160 characters.');
   }
   return { row, values, marked };
@@ -264,23 +275,39 @@ const categoryMap = new Map([
   ['in review', 'review'], ['code review', 'review'], ['done', 'done'],
   ['closed', 'done'], ['resolved', 'done'], ['complete', 'done'], ['completed', 'done'],
 ]);
-function mappings(options, projectKey) {
+// The ID is opaque and case-sensitive. Prefix the two namespaces so that a
+// display name cannot accidentally select an ID-backed mapping or vice versa.
+const personKey = (name, id) => id ? 'id:' + id : 'name:' + name;
+function mappings(options, projectKey, identifiedNames) {
   const supplied = {}, used = {};
   for (const field of ['statuses', 'people', 'priorities', 'types']) {
     const values = options[field] || [];
-    supplied[field] = new Map(values.map((entry) => [entry.source, entry]));
+    supplied[field] = new Map(values.map((entry) => [
+      field === 'people' ? personKey(entry.source, entry.accountId) : entry.source, entry,
+    ]));
     if (supplied[field].size !== values.length) invalid('Map each source value only once.');
     used[field] = new Map();
   }
   function remember(field, value, fallback) {
     const entry = supplied[field].get(value) || { source: value, ...fallback };
     used[field].set(value, entry);
-    if (used[field].size > (field === 'people' ? 500 : 100)) invalid('Too many distinct mapping values.');
+    if (used[field].size > 100) invalid('Too many distinct mapping values.');
     return entry;
   }
-  function person(value, row) {
-    if (!value) return 'unmapped';
-    const { target } = remember('people', value, { target: 'unmapped' });
+  function person(name, accountId, row) {
+    if (!name && !accountId) return 'unmapped';
+    if (!accountId && identifiedNames.has(normalized(name))) {
+      warn(row, 'Missing account ID for a matching display name. Kept unmapped.');
+      return 'unmapped';
+    }
+    const key = personKey(name, accountId);
+    const target = supplied.people.get(key)?.target ?? 'unmapped';
+    // Only trust the label in this upload. A changed name still resolves to
+    // the same source account across the Assignee and Reporter columns.
+    if (!used.people.has(key)) {
+      used.people.set(key, { source: name || accountId, ...(accountId && { accountId }), target });
+      if (used.people.size > 500) invalid('Too many distinct mapping values.');
+    }
     if (target === 'unmapped') warn(row, 'An unmapped person is retained as historical text.');
     return target;
   }
@@ -398,6 +425,7 @@ function relationships(ready) {
 
 function validate(staged, options, checkTime) {
   const projects = new Set(), keys = new Map(), ids = new Map();
+  const identifiedNames = new Set();
   for (const { row, values } of staged) {
     if (!values) continue;
     if (row.key) {
@@ -405,10 +433,12 @@ function validate(staged, options, checkTime) {
       keys.set(row.key, (keys.get(row.key) || 0) + 1);
     }
     if (values.id) ids.set(values.id, (ids.get(values.id) || 0) + 1);
+    if (values.assigneeId && values.assignee) identifiedNames.add(normalized(values.assignee));
+    if (values.reporterId && values.reporter) identifiedNames.add(normalized(values.reporter));
   }
   if (projects.size > 1) invalid('Upload one Jira project at a time.');
   const projectKey = projects.values().next().value || '';
-  const map = mappings(options, projectKey);
+  const map = mappings(options, projectKey, identifiedNames);
   const labels = new Map(), ready = [];
   let commentCount = 0;
   for (const item of staged) {
@@ -440,8 +470,12 @@ function validate(staged, options, checkTime) {
       priority: map.choice('priorities', priorityMap, v.priority, 'medium', row),
       labels: [...new Set((v.label || []).map((tag) => labels.get(tag.toLowerCase())))],
       due: date('due'), created: date('created'), updated: date('updated'), resolved: date('resolved'),
-      assignee: map.person(v.assignee, row), reporter: map.person(v.reporter, row),
+      assignee: map.person(v.assignee, v.assigneeId, row), reporter: map.person(v.reporter, v.reporterId, row),
       sourceAssignee: v.assignee || '', sourceReporter: v.reporter || '',
+      // Keep the prior digest stable for unmarked, name-only Jira imports.
+      ...(v.assigneeId && { sourceAssigneeId: v.assigneeId }),
+      ...(v.reporterId && { sourceReporterId: v.reporterId }),
+      ...(v.originalKey !== undefined && v.originalKey !== row.key && { originalKey: v.originalKey }),
       comments: comments(row, v.comment, marked), parent: '', blockedBy: [],
     };
     ready.push(item);
@@ -477,6 +511,7 @@ async function parseJira(stream, options = {}) {
     ]);
     return {
       headers, fields, columns: schema.map((s) => s.field), locked: schema.map((s) => s.locked),
+      aliasColumn: schema.findIndex((s) => s.alias),
       ...validate(staged, parsed.data, checkTime),
     };
   } finally {

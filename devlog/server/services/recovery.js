@@ -107,7 +107,7 @@ function checkStaging(job, rows) {
     checkStatus(job.mapping, card);
     if (prepared) {
       requireLink(same(card._id, row.issue) && same(card.project, job.project) &&
-        card.originalKey === row.key && same(card.reporter, job.owner) &&
+        (card.originalKey || '') === (row.originalKey ?? row.key) && same(card.reporter, job.owner) &&
         Array.isArray(row.prepared.comments) && row.prepared.comments.length === Number(card.commentCount) &&
         !card.comments?.length &&
         (!card.assignee || same(card.assignee, job.owner)));
@@ -175,7 +175,7 @@ function checkImports({ importjobs, importrows }, account, projects, issues) {
           requireLink(!issue);
         } else {
           requireLink(['imported', 'preserved'].includes(row.outcome) && issue &&
-            same(issue.project, row.project) && issue.issueId === row.issueId && issue.originalKey === row.key);
+            same(issue.project, row.project) && issue.issueId === row.issueId && (issue.originalKey || '') === (row.originalKey ?? row.key));
         }
       } else requireLink(row.outcome === 'ready' && !issue && !row.issueId);
     }

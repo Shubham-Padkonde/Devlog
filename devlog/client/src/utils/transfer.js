@@ -30,7 +30,7 @@ function cell(value) {
   return '"' + (unsafe ? "'" : '') + text.replaceAll('"', '""') + '"';
 }
 
-export function downloadReport(rows, preview) {
+export function downloadReport(rows, preview, absent = false) {
   const lines = [['Row', 'Jira key', 'Source ID', 'DevLog key', 'Result', 'Unresolved', 'Details']];
   for (const row of rows) {
     if (preview && row.outcome === 'ready' && !row.unresolved && !row.reasons.length) continue;
@@ -39,5 +39,5 @@ export function downloadReport(rows, preview) {
   }
   const csv = lines.map((line) => line.map(cell).join(',')).join('\r\n');
   saveFile(new Blob(['\uFEFF', csv, '\r\n'], { type: 'text/csv;charset=utf-8' }),
-    preview ? 'jira-exceptions.csv' : 'jira-receipt.csv');
+    absent ? 'jira-missing.csv' : preview ? 'jira-exceptions.csv' : 'jira-receipt.csv');
 }

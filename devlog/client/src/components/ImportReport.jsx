@@ -13,7 +13,7 @@ const exceptions = (row) => row.unresolved || row.reasons.length > 0 ||
 export function Totals({ totals, preview = false }) {
   const fields = preview ? ['ready'] : ['imported', 'unchanged', 'conflict'];
   fields.push('rejected', 'excluded', 'unresolved');
-  for (const field of ['removed', 'preserved', 'deleted']) if (totals[field]) fields.push(field);
+  for (const field of ['missing', 'removed', 'preserved', 'deleted']) if (totals[field]) fields.push(field);
   return (
     <dl className="transfer-totals">
       {fields.map((field) => (
@@ -56,13 +56,17 @@ export function BoardPreview({ rows, workflow }) {
 }
 
 function RowDetail({ data, workflow }) {
-  const person = (source, target) => [source, target === 'me' ? 'Me' : 'Unmapped'].filter(Boolean).join(' → ');
+  const person = (name, id, target) => {
+    const source = [name, id && 'Jira ID ' + id].filter(Boolean).join(' · ');
+    return [source, target === 'me' ? 'Me' : 'Unmapped'].filter(Boolean).join(' → ');
+  };
   const details = [
+    ['Jira alias', data.originalKey],
     ['Description', data.description],
     ['Status', workflow.find((lane) => lane.id === data.status)?.name],
     ['Type', data.type], ['Priority', data.priority], ['Labels', data.labels.join(', ')],
-    ['Assignee', person(data.sourceAssignee, data.assignee)],
-    ['Reporter', person(data.sourceReporter, data.reporter)],
+    ['Assignee', person(data.sourceAssignee, data.sourceAssigneeId, data.assignee)],
+    ['Reporter', person(data.sourceReporter, data.sourceReporterId, data.reporter)],
     ['Parent', data.parent], ['Blocked by', data.blockedBy.join(', ')],
     ['Due', data.due], ['Created', data.created && when(data.created)],
     ['Updated', data.updated && when(data.updated)], ['Resolved', data.resolved && when(data.resolved)],
@@ -97,7 +101,7 @@ export function Pager({ page, select, count, size }) {
   );
 }
 
-export default function ImportReport({ rows, workflow, project }) {
+export default function ImportReport({ rows, workflow, project, absent = false }) {
   const preview = !!workflow;
   const [filter, choose] = useState('all');
   const [query, search] = useState('');
@@ -111,11 +115,11 @@ export default function ImportReport({ rows, workflow, project }) {
   );
   const outcomes = [...new Set(rows.map((row) => row.outcome))];
   return (
-    <section className="transfer-report" aria-label="Row report">
+    <section className="transfer-report" aria-label={absent ? 'Missing from upload' : 'Row report'}>
       <div className="transfer-heading">
-        <h2>Row report</h2>
-        <button type="button" className="btn" onClick={() => downloadReport(rows, preview)}>
-          <Download size={15} /> {preview ? 'Download exceptions' : 'Download receipt'}
+        <h2>{absent ? 'Missing from upload' : 'Row report'}</h2>
+        <button type="button" className="btn" onClick={() => downloadReport(rows, preview, absent)}>
+          <Download size={15} /> {absent ? 'Download missing identities' : preview ? 'Download exceptions' : 'Download receipt'}
         </button>
       </div>
       <div className="transfer-controls">
@@ -133,7 +137,7 @@ export default function ImportReport({ rows, workflow, project }) {
           {shown.slice(page * size, (page + 1) * size).map((row) => (
             <li key={row.number}>
               <div>
-                <small>Row {row.number}</small>
+                <small>{absent ? 'Original row' : 'Row'} {row.number}</small>
                 <strong className="ticket">{row.key || row.sourceId || 'No key'}</strong>
               </div>
               <div className="transfer-result">

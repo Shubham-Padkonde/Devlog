@@ -24,6 +24,8 @@ const issueSchema = new mongoose.Schema(
     originalKey: String,
     sourceAssignee: String,
     sourceReporter: String,
+    sourceAssigneeId: String,
+    sourceReporterId: String,
     reporterMapped: Boolean,
     sourceCreated: String,
     sourceUpdated: String,

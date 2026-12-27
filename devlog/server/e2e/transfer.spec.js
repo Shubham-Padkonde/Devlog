@@ -159,6 +159,13 @@ test('an owner reconciles alias links, historical authors, exports, repeated row
   await expect(row(page, 'ORBIT-2')).toContainText('Conflict');
   await expect(row(page, 'ORBIT-4')).toContainText('Unchanged');
   expect(await Project.countDocuments({ name, createdBy: team.owner.user._id })).toBe(1);
+  await page.goto(transfer);
+  await preview(page, sample.replace(/^ORBIT-4,.*\r?\n/m, ''));
+  await confirm(page, 'Compare import');
+  const missing = page.getByRole('region', { name: 'Missing from upload' });
+  await expect(missing.getByRole('listitem')).toHaveCount(1);
+  await expect(missing).toContainText('ORBIT-4');
+  expect(await download(page, button(missing, 'Download missing identities'))).toContain('ORBIT-4');
   await page.goto(receipt);
   await button(page, 'Roll back import').click();
   await button(drawer, 'Roll back').click();
