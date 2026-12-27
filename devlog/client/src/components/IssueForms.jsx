@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link2, Pencil, Trash2, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { useDraft } from '../hooks/useDraft';
+import { useDraft, useDraftSave } from '../hooks/useDraft';
 import { useWorkspace } from '../hooks/data';
 import { statuses, priorities, labels, pathFor } from '../utils/config';
 import { get, message, refresh, requestKey } from '../utils/api';
@@ -94,69 +94,67 @@ export function CreateIssue({ initial, close }) {
   const [projectId, select] = useState(initial.p?._id || projects[0]?._id);
   const project = projects.find((p) => p._id === projectId);
   const [draft, update] = useState({ priority: 'medium', status: initial.status || 'backlog', title: '' });
-  const [busy, setBusy] = useState(false);
+  const [busy, save] = useDraftSave(close);
   const [error, report] = useState('');
   const [send] = useState(requestKey);
   useEffect(() => {
     if (!project) close();
   }, [project, close]);
   if (!project) return null;
-  async function submit(e) {
+  function submit(e) {
     e.preventDefault();
     if (draft.assignee && !project.members.some((m) => m._id === draft.assignee))
       return report('Choose a current project member.');
     if (!draft.title.trim()) return report('A title is required.');
-    setBusy(true);
-    try {
-      const saved = await send('post', '/issues', {
-        ...draft,
-        projectId,
-        assignee: draft.assignee || null,
-      });
-      if (!saved?._id) throw Error();
-      close();
-      toast.success(
-        <a href={pathFor(project) + '?issue=' + saved._id}>{saved.issueId} created · Open issue</a>
-      );
-    } catch (err) {
-      report(message(err));
-      setBusy(false);
-    }
+    report('');
+    save(
+      () => send('post', '/issues', { ...draft, projectId, assignee: draft.assignee || null }),
+      (saved) => {
+        if (!saved?._id) throw Error();
+        close();
+        toast.success(
+          <a href={pathFor(project) + '?issue=' + saved._id}>{saved.issueId} created · Open issue</a>
+        );
+      },
+      (err) => report(message(err))
+    );
   }
   return (
-    <Modal label="New issue" close={close}>
+    <Modal label="New issue" close={close} busy={busy}>
       <form onSubmit={submit}>
-        <label>
-          Project
-          <select
-            value={projectId}
-            onChange={(e) => {
-              select(e.target.value);
-              update({ ...draft, assignee: null });
-            }}
-          >
-            {projects.map((p) => (
-              <option key={p._id} value={p._id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Fields
-          draft={draft}
-          update={(name, value) => update({ ...draft, [name]: value })}
-          members={project?.members || []}
-          create
-        />
-        {error && <p role="alert">{error}</p>}
-        <div className="actions">
-          <button className="btn" type="button" onClick={close}>
-            Cancel
-          </button>
-          <button className="btn primary" disabled={busy || !project}>
-            {busy ? 'Saving…' : 'Create issue'}
-          </button>
-        </div>
+        <fieldset disabled={busy}>
+          <label>
+            Project
+            <select
+              value={projectId}
+              onChange={(e) => {
+                select(e.target.value);
+                update({ ...draft, assignee: null });
+              }}
+            >
+              {projects.map((p) => (
+                <option key={p._id} value={p._id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Fields
+            draft={draft}
+            update={(name, value) => update({ ...draft, [name]: value })}
+            members={project?.members || []}
+            create
+          />
+          {error && <p role="alert">{error}</p>}
+          <div className="actions">
+            <button className="btn" type="button" onClick={close}>
+              Cancel
+            </button>
+            <button className="btn primary" disabled={busy || !project}>
+              {busy ? 'Saving…' : 'Create issue'}
+            </button>
+          </div>
+        </fieldset>
       </form>
     </Modal>
   );
@@ -191,22 +189,18 @@ export function IssueDrawer({ id, close }) {
   const [comment, type] = useState('');
   const [copy, setCopy] = useState(false);
   const [deleting, confirm] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useDraftSave();
   const [error, report] = useState('');
   const [send] = useState(requestKey);
-  async function save(method, endpoint, body, done) {
-    setBusy(true);
+  // A status or editor save must not replace a comment's pending retry key.
+  const [sendComment] = useState(requestKey);
+  function save(method, endpoint, body, done, request = send) {
     report('');
-    try {
-      await send(method, endpoint, body);
-      done?.();
-    } catch (e) {
+    run(() => request(method, endpoint, body), done, (e) => {
       if (method === 'delete' && e.response?.status === 409) confirm(null);
       report(message(e));
       refresh();
-    } finally {
-      setBusy(false);
-    }
+    });
   }
   async function copyLink() {
     try {
@@ -241,7 +235,7 @@ export function IssueDrawer({ id, close }) {
     setEditing(false);
   }
   return (
-    <Modal drawer label={issue.issueId} close={close}>
+    <Modal drawer label={issue.issueId} close={close} busy={busy}>
       {editing ? (
         <form
           onSubmit={(e) => {
@@ -259,6 +253,7 @@ export function IssueDrawer({ id, close }) {
             <button
               className="btn"
               type="button"
+              disabled={busy}
               onClick={() => {
                 finish();
                 report('');
@@ -275,7 +270,7 @@ export function IssueDrawer({ id, close }) {
         <>
           <h1>{issue.title}</h1>
           <div className="issue-actions">
-            <button className="btn" onClick={edit}>
+            <button className="btn" disabled={busy} onClick={edit}>
               <Pencil size={15} />
               Edit
             </button>
@@ -309,7 +304,7 @@ export function IssueDrawer({ id, close }) {
             <div className="conflict">
               Delete this issue and its comments?
               <div className="actions">
-                <button className="btn" onClick={() => confirm(null)}>
+                <button className="btn" disabled={busy} onClick={() => confirm(null)}>
                   Cancel
                 </button>
                 <button
@@ -379,11 +374,13 @@ export function IssueDrawer({ id, close }) {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              save('post', url + '/comments', { text: comment }, () => type(''));
+              if (!busy && comment.trim())
+                save('post', url + '/comments', { text: comment }, () => type(''), sendComment);
             }}
           >
             <textarea
               aria-label="Comment"
+              disabled={busy}
               required
               maxLength={6000}
               value={comment}

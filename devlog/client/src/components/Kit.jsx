@@ -115,7 +115,7 @@ export function Priority({ value }) {
 export function Tag({ value }) {
   return value && <span className={'tag tag-' + value}>{value}</span>;
 }
-export function Modal({ label, close, children, drawer = false }) {
+export function Modal({ label, close, children, drawer = false, busy = false }) {
   const ref = useRef(null);
   useEffect(() => {
     const node = ref.current;
@@ -127,19 +127,20 @@ export function Modal({ label, close, children, drawer = false }) {
     <dialog
       ref={ref}
       aria-label={label}
+      aria-busy={busy}
       className={drawer ? 'drawer' : 'modal'}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        if (!busy) close();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) close();
+        if (!busy && e.target === ref.current) close();
       }}
     >
       <div className="dialog-body">
         <header className="dialog-header">
           <h2>{label}</h2>
-          <button className="icon-btn" aria-label="Close" onClick={close}>
+          <button className="icon-btn" aria-label="Close" disabled={busy} onClick={close}>
             <X />
           </button>
         </header>

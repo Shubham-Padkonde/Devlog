@@ -1388,6 +1388,7 @@ select {
   white-space: pre-wrap;
   margin: 10px 0;
 }
+.modal fieldset,
 .drawer fieldset {
   display: grid;
   gap: 16px;

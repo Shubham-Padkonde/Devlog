@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { Plus, Trash2 } from 'lucide-react';
 import { api, message, requestKey, refresh } from '../utils/api';
-import { useDraft } from '../hooks/useDraft';
+import { useDraft, useDraftSave } from '../hooks/useDraft';
 import { useDelayed, useWorkspace } from '../hooks/data';
 import { Avatar, Modal, Conflicts, ProjectIcon, SearchField, Failure } from './Kit';
 
@@ -14,38 +14,46 @@ export function ProjectForm({ project, close, saved, deleting, deleted }) {
     icon: project?.icon || 'layers',
   });
   const { values, change } = editor;
-  const [busy, set] = useState(false);
+  // Socket refresh can make the patch look clean before a lost HTTP reply.
+  // Replay that exact request only while the saved fields still match.
+  const [unconfirmed, remember] = useState(null);
+  const replay = unconfirmed && !Object.keys(editor.patch).length &&
+    Object.entries(unconfirmed.patch).every(([key, value]) => values[key] === value);
+  const canSave = editor.canSave || replay;
+  const [saving, save] = useDraftSave(close);
+  const [removing, setRemoving] = useState(false);
+  const busy = saving || removing;
   const [error, report] = useState('');
   const [send] = useState(requestKey);
   const [confirmation, confirm] = useState(deleting ? project.revision : null);
   async function remove() {
     if (busy || confirmation !== project.revision) return;
-    set(true);
+    setRemoving(true);
     try {
       await send('delete', '/projects/' + project._id, { expectedRevision: confirmation });
       deleted();
     } catch (err) {
       report(message(err));
-      set(false);
+      setRemoving(false);
     }
   }
-  async function submit(e) {
+  function submit(e) {
     e.preventDefault();
-    if (busy || !editor.canSave) return;
-    set(true);
-    const data = project ? { ...editor.patch, expectedRevision: project.revision } : values;
-    try {
-      const p = await send(
-        project ? 'put' : 'post',
-        project ? '/projects/' + project._id : '/projects',
-        data
-      );
-      saved(p);
-    } catch (err) {
-      report(message(err));
-      if (err.response?.status === 409) refresh();
-      set(false);
-    }
+    if (busy || !canSave) return;
+    report('');
+    const edit = replay ? unconfirmed : { patch: editor.patch, revision: project?.revision };
+    save(
+      () =>
+        project
+          ? send('put', '/projects/' + project._id, { ...edit.patch, expectedRevision: edit.revision })
+          : send('post', '/projects', values),
+      saved,
+      (err) => {
+        remember(project && (!err.response || err.response.status >= 500) ? edit : null);
+        report(message(err));
+        if (err.response?.status === 409) refresh();
+      }
+    );
   }
   if (confirmation !== null) {
     const count = Object.values(project.counts || {}).reduce((sum, value) => sum + value, 0);
@@ -57,7 +65,7 @@ export function ProjectForm({ project, close, saved, deleting, deleted }) {
       else confirm(null);
     }
     return (
-      <Modal key="delete" label="Delete project?" close={cancel}>
+      <Modal key="delete" label="Delete project?" close={cancel} busy={busy}>
         <p className="project-warning">
           This permanently deletes <strong>{project.name}</strong> for everyone
           {count > 0 && (
@@ -97,67 +105,69 @@ export function ProjectForm({ project, close, saved, deleting, deleted }) {
     );
   }
   return (
-    <Modal label={project ? 'Edit project' : 'New project'} close={close}>
+    <Modal label={project ? 'Edit project' : 'New project'} close={close} busy={busy}>
       <form onSubmit={submit}>
-        <label>
-          Project name
-          <input
-            data-focus
-            name="name"
-            required
-            maxLength={90}
-            value={values.name}
-            onChange={(e) => change('name', e.target.value)}
-            placeholder="Project name"
-          />
-        </label>
-        <label>
-          Description
-          <textarea
-            name="description"
-            maxLength={6000}
-            value={values.description}
-            onChange={(e) => change('description', e.target.value)}
-            placeholder="What are you building?"
-          />
-        </label>
-        <div className="icon-picker">
-          {['layers', 'phone', 'pen', 'globe', 'box', 'bolt'].map((i) => (
-            <button
-              key={i}
-              type="button"
-              className={'btn ' + (i === values.icon ? 'tinted' : '')}
-              aria-label={i}
-              aria-pressed={i === values.icon}
-              onClick={() => change('icon', i)}
-            >
-              <ProjectIcon icon={i} />
+        <fieldset disabled={busy}>
+          <label>
+            Project name
+            <input
+              data-focus
+              name="name"
+              required
+              maxLength={90}
+              value={values.name}
+              onChange={(e) => change('name', e.target.value)}
+              placeholder="Project name"
+            />
+          </label>
+          <label>
+            Description
+            <textarea
+              name="description"
+              maxLength={6000}
+              value={values.description}
+              onChange={(e) => change('description', e.target.value)}
+              placeholder="What are you building?"
+            />
+          </label>
+          <div className="icon-picker">
+            {['layers', 'phone', 'pen', 'globe', 'box', 'bolt'].map((i) => (
+              <button
+                key={i}
+                type="button"
+                className={'btn ' + (i === values.icon ? 'tinted' : '')}
+                aria-label={i}
+                aria-pressed={i === values.icon}
+                onClick={() => change('icon', i)}
+              >
+                <ProjectIcon icon={i} />
+              </button>
+            ))}
+          </div>
+          <Conflicts editor={editor} />
+          {error && <p role="alert">{error}</p>}
+          <div className="actions">
+            {project && (
+              <button
+                type="button"
+                className="btn danger project-delete"
+                disabled={busy}
+                onClick={() => {
+                  report('');
+                  confirm(project.revision);
+                }}
+              >
+                <Trash2 size={15} /> Delete project
+              </button>
+            )}
+            <button type="button" className="btn" onClick={close}>
+              Cancel
             </button>
-          ))}
-        </div>
-        <Conflicts editor={editor} />
-        {error && <p role="alert">{error}</p>}
-        <div className="actions">
-          {project && (
-            <button
-              type="button"
-              className="btn danger project-delete"
-              disabled={busy}
-              onClick={() => {
-                report('');
-                confirm(project.revision);
-              }}
-            >
-              <Trash2 size={15} /> Delete project
+            <button className="btn primary" disabled={busy || !canSave}>
+              {project ? 'Save changes' : 'Create project'}
             </button>
-          )}
-          <button type="button" className="btn" onClick={close}>
-            Cancel
-          </button>
-          <button className="btn primary" disabled={busy || !editor.canSave}>
-            {project ? 'Save changes' : 'Create project'}
-          </button>
-        </div>
+          </div>
+        </fieldset>
       </form>
     </Modal>
   );

@@ -1,87 +1,10 @@
-const { test: base, expect } = require('@playwright/test');
-const { randomUUID } = require('node:crypto');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
-const { MongoMemoryReplSet } = require('mongodb-memory-server-core');
-
-let repl, app, url;
-const button = (page, name) => page.getByRole('button', { name, exact: true });
-const field = (page, name) =>
-  name === 'Description'
-    ? page.getByRole('textbox', { name, exact: true })
-    : page.getByLabel(name, { exact: true });
-const headers = { 'X-DevLog': '1' };
-async function post(page, path, data) {
-  const response = await page.request.post(url + '/api/' + path, { headers, data });
-  expect(response.ok()).toBe(true);
-  return response.json();
-}
-const test = base.extend({
-  team: async ({ browser }, use) => {
-    const contexts = [];
-    const errors = [];
-    async function account(name) {
-      const context = await browser.newContext();
-      contexts.push(context);
-      const page = await context.newPage();
-      page.on('pageerror', (error) => errors.push(error.message));
-      const credentials = { email: randomUUID() + '@example.test', password: randomUUID() };
-      const { user } = await post(page, 'auth/register', { ...credentials, name });
-      return { page, user, credentials };
-    }
-    try {
-      const owner = await account('Olive');
-      const member = await account('Mira');
-      const project = await post(owner.page, 'projects', { name: 'Private test board' });
-      const members = 'projects/' + project._id + '/members';
-      await post(owner.page, members, { userId: member.user._id });
-      const issue = await post(owner.page, 'issues', {
-        projectId: project._id,
-        title: 'Private draft',
-        assignee: member.user._id,
-      });
-      const board = url + '/projects/' + project._id + '/board';
-      await use({
-        owner,
-        member,
-        account,
-        issue,
-        project,
-        link: board + '?issue=' + issue._id,
-        board,
-        members,
-      });
-      expect(errors).toEqual([]);
-    } finally {
-      await Promise.all(contexts.map((c) => c.close()));
-    }
-  },
-});
-test.beforeAll(async () => {
-  process.env.NODE_ENV = 'test';
-  process.env.LOG_LEVEL = 'silent';
-  process.env.JWT_SECRET = randomUUID();
-  const port = 17500 + (process.pid % 10000);
-  url = process.env.CLIENT_URL = 'http://127.0.0.1:' + port;
-  repl = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: '8.0.12' } });
-  process.env.MONGO_URI = repl.getUri('devlog_collaboration');
-  await mongoose.connect(process.env.MONGO_URI);
-  await require('../services/db').initialize();
-  app = await require('../app').createApp({ redisUrl: '' });
-  await new Promise((resolve) => app.server.listen(port, '127.0.0.1', resolve));
-});
-test.afterAll(async () => {
-  await app?.close();
-  await mongoose.disconnect();
-  await repl?.stop();
-});
+const { test, expect, button, field, headers, post, live, url } = require('./team')();
 
 async function edit(page) {
   await button(page, 'Edit').click();
   await expect(field(page, 'Title')).toBeVisible();
-}
-async function live(page) {
-  await expect(page.locator('.live')).toHaveText('Live');
 }
 
 test('two editors merge independent changes, resolve shared fields and reconfirm stale deletion', async ({
