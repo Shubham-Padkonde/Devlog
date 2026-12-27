@@ -6,6 +6,7 @@ import { session } from './utils/api';
 import Shell from './components/Shell';
 import Auth from './pages/Auth';
 import { Skeleton, Failure } from './components/Kit';
+const Today = lazy(() => import('./pages/Today'));
 const Board = lazy(() => import('./pages/Board'));
 import Projects from './pages/Projects';
 import Team from './pages/Team';
@@ -41,6 +42,7 @@ export default function App() {
           <Routes>
             <Route element={<Shell key={user._id} user={user} toggle={toggle} dark={dark} />}>
               <Route path="/projects/:id/board" element={<Board />} />
+              <Route path="/today" element={<Today />} />
               <Route path="/my-issues" element={<Board mine />} />
               <Route path="/dashboard" element={<Projects dashboard />} />
               <Route path="/projects" element={<Projects />} />

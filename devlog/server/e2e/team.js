@@ -20,18 +20,19 @@ async function live(page) {
   await expect(page.locator('.live')).toHaveText('Live');
 }
 
-module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira') {
+module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', options = {}) {
   let repl, app;
   const test = base.extend({
-    team: async ({ browser }, use) => {
+    team: async ({ browser }, use, testInfo) => {
       const contexts = [];
       const errors = [];
       async function account(name) {
-        const context = await browser.newContext();
+        const context = await browser.newContext(options[name]);
         contexts.push(context);
         const page = await context.newPage();
         page.on('pageerror', (error) => errors.push(error.message));
-        const credentials = { email: randomUUID() + '@example.test', password: randomUUID() };
+        const identity = options[name] ? name.toLowerCase() + '-' + testInfo.testId.slice(-6) : randomUUID();
+        const credentials = { email: identity + '@example.test', password: randomUUID() };
         const { user } = await post(page, 'auth/register', { ...credentials, name });
         return { page, user, credentials };
       }

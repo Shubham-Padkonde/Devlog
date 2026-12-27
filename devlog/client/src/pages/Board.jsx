@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useSearchParams, useNavigate, Link } from 'react-router-dom';
+import { useSearchParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd';
 import {
   Star,
@@ -220,6 +220,7 @@ function Filters({ filters, set, mine }) {
 export default function Board({ mine = false }) {
   const { project, star, stars, open, user, projects } = useWorkspace();
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const go = useNavigate();
   const [view, show] = useState(mine ? 'list' : 'board');
   const [search, type] = useState('');
@@ -417,7 +418,7 @@ export default function Board({ mine = false }) {
         <IssueDrawer
           key={params.get('issue')}
           id={params.get('issue')}
-          close={() => setParams({}, { replace: true })}
+          close={() => state?.fromToday ? go(-1) : setParams({}, { replace: true })}
         />
       )}
     </>

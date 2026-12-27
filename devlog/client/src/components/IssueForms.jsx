@@ -6,6 +6,7 @@ import { useDraft, useDraftSave } from '../hooks/useDraft';
 import { useWorkspace } from '../hooks/data';
 import { statuses, priorities, labels, pathFor } from '../utils/config';
 import { get, message, refresh, requestKey } from '../utils/api';
+import Reviews from './Reviews';
 import { Modal, Avatar, Conflicts, Failure, Skeleton, Priority, Tag } from './Kit';
 
 function Fields({ draft, update, members, create }) {
@@ -360,6 +361,7 @@ export function IssueDrawer({ id, close }) {
       {error && <p role="alert">{error}</p>}
       {!editing && (
         <>
+          <Reviews issue={issue} busy={busy} save={save} />
           <h2 className="issue-heading">Comments · {issue.comments.length}</h2>
           {issue.comments.map((c) => (
             <div className="comment" key={c._id}>

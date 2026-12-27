@@ -277,8 +277,43 @@ test('issue deletion removes its history only and project deletion removes all d
   assert.deepEqual((await today()).updates, []);
 });
 
+test('measure authorized Today and handoff reads on the same active project', async (t) => {
+  const card = (await ask().expect(201)).body;
+  for (let i = 0; i < 5; i++) {
+    await post(priya, 'issues', {
+      projectId: card.project, title: 'Checkout step ' + i, status: i < 3 ? 'done' : 'in-progress',
+      assignee: alex._id,
+    }).expect(201);
+  }
+  const paths = ['today', project + '/handoff?hours=24'];
+  for (const path of paths) {
+    const read = async () => {
+      const start = performance.now();
+      const data = await get(alex, path);
+      const ms = performance.now() - start;
+      if (path === 'today') {
+        assert.equal(data.waiting.length, 3);
+        assert.equal(data.waiting[0].review.issue, card._id);
+        assert.equal(data.updates[0].events.length, 7);
+      } else {
+        assert.equal(data.completed.length, 3);
+        assert.equal(data.reviews.length, 1);
+        assert.equal(data.reviews[0].issue._id, card._id);
+      }
+      return ms;
+    };
+    const first = await read();
+    const times = [];
+    for (let i = 0; i < 30; i++) times.push(await read());
+    times.sort((a, b) => a - b);
+    t.diagnostic((path === 'today' ? 'Today' : 'Handoff') + ', 6 issues, first ' + first.toFixed(1) +
+      ' ms, 30 serial requests, p50 ' + times[14].toFixed(1) + ' ms, p95 ' + times[28].toFixed(1) + ' ms');
+  }
+});
+
 test('restored accounts retain read positions, source links and review rounds across app restart', async () => {
-  const initial = (await ask().expect(201)).body;
+  const original = randomUUID();
+  const initial = (await ask().set('Idempotency-Key', original).expect(201)).body;
   await mark((await today()).updates[0].events.at(-1));
   await respond(alex, initial.reviews[0]._id, 'approve').expect(200);
   const expected = await today(priya);
@@ -299,6 +334,8 @@ test('restored accounts retain read positions, source links and review rounds ac
   assert.deepEqual(await today(priya), expected);
   assert.deepEqual((await today()).updates, []);
   assert.equal((await get(alex, issue)).reviews[0].status, 'approved');
+  await ask().set('Idempotency-Key', original).expect(201);
+  assert.deepEqual((await today()).waiting, []);
   const next = (await ask().expect(201)).body.reviews.find((r) => r.status === 'open');
   await ask().expect(409);
   const [waiting] = (await today()).waiting;

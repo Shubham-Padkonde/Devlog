@@ -54,6 +54,7 @@ export function useLive() {
     });
     socket.on('changed', changed);
     socket.on('revoked', revoke);
+    socket.on('seen', () => cache.invalidateQueries({ queryKey: ['today'] }));
     window.addEventListener('online', online);
     window.addEventListener('offline', offline);
     // Retry a failed snapshot promptly. Periodically reconcile even a quiet

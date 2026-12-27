@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useMatch } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import {
   LayoutDashboard,
+  CalendarCheck,
   CircleDot,
   Folders,
   Users,
@@ -26,6 +27,7 @@ import { ProjectForm, Invite } from './ProjectForms';
 import { CreateIssue } from './IssueForms';
 
 const routes = [
+  ['/today', CalendarCheck, 'Today'],
   ['/dashboard', LayoutDashboard, 'Dashboard'],
   ['/my-issues', CircleDot, 'My issues'],
   ['/projects', Folders, 'Projects'],
@@ -43,6 +45,7 @@ export default function Shell({ user, toggle, dark }) {
   const pref = 'stars:' + user._id;
   const [stars, setStars] = useState(() => JSON.parse(localStorage.getItem(pref) || '[]'));
   const connection = useLive();
+  const returnToTodayRef = useRef(null);
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 901px)');
     const dismiss = (event) => {
@@ -112,14 +115,16 @@ export default function Shell({ user, toggle, dark }) {
     return <Failure message={signingOut} retry={signingOut.includes('unconfirmed') ? logout : null} />;
   if (dashboard.isPending) return <Skeleton />;
   if (dashboard.isError && !projects) return <Failure retry={dashboard.refetch} />;
-  if (pathname === '/')
-    return <Navigate replace to={projects.length ? pathFor(projects[0]) : '/dashboard'} />;
+  if (pathname === '/') {
+    const today = localStorage.getItem('start:' + user._id) === '/today';
+    return <Navigate replace to={today ? '/today' : projects.length ? pathFor(projects[0]) : '/dashboard'} />;
+  }
   const sorted = projects
     .slice()
     .sort((a, b) => Number(stars.includes(b._id)) - Number(stars.includes(a._id)));
   const target = projects.find((p) => p._id === dialog?.p?._id);
   const close = () => open(null);
-  const workspace = { user, projects, project, create, open, star, stars };
+  const workspace = { user, projects, project, create, open, star, stars, returnToTodayRef };
   return (
     <Workspace.Provider value={workspace}>
       <div className={'shell ' + (collapsed ? 'collapsed ' : '') + (menu ? 'menu-open' : '')}>

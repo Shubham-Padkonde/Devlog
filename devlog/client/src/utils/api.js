@@ -1,11 +1,14 @@
 import axios from 'axios';
+import toast from 'react-hot-toast';
 import { QueryClient } from '@tanstack/react-query';
 
 export const cache = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 20000, refetchOnWindowFocus: 'always' } },
 });
 const revisions = new Map();
-const workspace = { predicate: (q) => ['dashboard', 'issues', 'detail'].includes(q.queryKey[0]) };
+const workspace = {
+  predicate: (q) => ['dashboard', 'issues', 'detail', 'today', 'handoff'].includes(q.queryKey[0]),
+};
 export const api = axios.create({
   baseURL: '/api',
   withCredentials: true,
@@ -15,6 +18,7 @@ export const api = axios.create({
 
 export function clearPrivateQueries() {
   revisions.clear();
+  toast.remove();
   cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
 }
 
@@ -44,11 +48,15 @@ export function refresh() {
 }
 
 function forgetProject(id) {
+  toast.remove();
   cache.removeQueries({
-    predicate: (q) => ['issues', 'detail', 'candidates'].includes(q.queryKey[0]) && q.queryKey[1] === id,
+    predicate: (q) =>
+      ['issues', 'detail', 'candidates', 'handoff'].includes(q.queryKey[0]) && q.queryKey[1] === id,
   });
   // My issues spans projects. Clear it before refetching, even if the retry fails.
-  cache.resetQueries({ predicate: (q) => q.queryKey[0] === 'issues' && !q.queryKey[1] });
+  cache.resetQueries({
+    predicate: (q) => q.queryKey[0] === 'today' || (q.queryKey[0] === 'issues' && !q.queryKey[1]),
+  });
 }
 
 export function revoke(id, revision) {
@@ -100,7 +108,14 @@ export function synchronized() {
   return queries.every(({ state, queryKey }) => {
     if (state.status !== 'success' || state.fetchStatus !== 'idle' || state.isInvalidated) return false;
     const data = state.data;
-    if (queryKey[0] === 'detail') return data.projectRevision === revisions.get(data.project);
+    if (queryKey[0] === 'today') {
+      return (
+        projects.length === Object.keys(data.revisions).length &&
+        projects.every((p) => data.revisions[p._id] === p.revision)
+      );
+    }
+    if (queryKey[0] === 'detail' || queryKey[0] === 'handoff')
+      return data.projectRevision === revisions.get(data.project);
     if (queryKey[0] === 'issues') {
       const loaded = data.pages[0]?.revisions;
       return (
