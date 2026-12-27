@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { get, message } from '../utils/api';
+import { sprintLabel } from '../utils/sprintLabel';
 import { Modal } from './Kit';
 
 const day = 86400000;
@@ -7,11 +8,11 @@ const dateText = (date) => new Date(date).toISOString().slice(0, 10);
 const dayCount = (start, end) => (Date.parse(end) - Date.parse(start)) / day + 1;
 const labels = {
   edit: 'Edit sprint', create: 'New sprint', plan: 'Plan issues', start: 'Start sprint',
-  close: 'Complete sprint', toggle: 'Sprint settings',
+  cancel: 'Cancel sprint', close: 'Complete sprint', toggle: 'Sprint settings',
 };
 const actions = {
   edit: 'Save changes', create: 'Create sprint', plan: 'Apply changes', start: 'Start sprint',
-  close: 'Complete sprint', toggle: 'Turn off sprints',
+  cancel: 'Cancel sprint', close: 'Complete sprint', toggle: 'Turn off sprints',
 };
 
 function SprintFields({ sprint }) {
@@ -78,7 +79,7 @@ function PlanFields({ items, sprints }) {
           <option value="backlog">Backlog</option>
           {sprints.map((s) => (
             <option key={s._id} value={s._id} disabled={done && s._id !== current}>
-              {s.name} · {s.state}
+              {sprintLabel(s, sprints)} · {s.state}
             </option>
           ))}
         </select>
@@ -140,10 +141,21 @@ function Confirmation({ action, sprint, sprints }) {
       <p>{sprints.some((s) => s.state === 'active') ? 'Complete the active sprint before turning sprints off.' :
         'Turning off sprint planning keeps your upcoming sprints and backlog order. Reports and releases remain available.'}</p>
     );
+  if (action === 'cancel') {
+    const count = sprint.total - sprint.done;
+    return (
+      <>
+        <p>Cancel <strong>{sprintLabel(sprint, sprints)}</strong>?</p>
+        <p>This removes the planned sprint. {count === 1 ? 'One open issue returns to the backlog.' :
+          count + ' open issues return to the backlog in order.'}
+          Completed issues stay on the board. Estimates are kept.</p>
+      </>
+    );
+  }
   if (action === 'start')
     return (
       <>
-        <p>Start <strong>{sprint.name}</strong> with {sprint.total} issues and {Number(sprint.points.toFixed(2))} estimated points?</p>
+        <p>Start <strong>{sprintLabel(sprint, sprints)}</strong> with {sprint.total} {sprint.total === 1 ? 'issue' : 'issues'} and {Number(sprint.points.toFixed(2))} estimated points?</p>
         <p>Later additions and removals are recorded separately from this commitment.</p>
         <small>{sprint.unestimated} unestimated · {sprint.unassigned} unassigned</small>
         {sprint.capacity != null && sprint.capacity < Number(sprint.points.toFixed(2)) && (
@@ -153,14 +165,14 @@ function Confirmation({ action, sprint, sprints }) {
     );
   return (
     <>
-      <p>Complete <strong>{sprint.name}</strong> with {sprint.done} done and {sprint.total - sprint.done} unfinished?
+      <p>Complete <strong>{sprintLabel(sprint, sprints)}</strong> with {sprint.done} done and {sprint.total - sprint.done} unfinished?
         The final report will be permanent.</p>
       <label>Unfinished work
         <select data-focus required name="destination" defaultValue="">
           <option value="" disabled>Choose a destination</option>
           <option value="backlog">Backlog</option>
           {sprints.filter((s) => s.state === 'planned').map((s) => (
-            <option key={s._id} value={s._id}>{s.name}</option>
+            <option key={s._id} value={s._id}>{sprintLabel(s, sprints)}</option>
           ))}
         </select>
       </label>
@@ -193,20 +205,24 @@ async function planChange({ items, revision }, values, url) {
   return change;
 }
 
-export default function SprintDialog({ draft, revision, sprints, close, busy, error, save, url }) {
+export default function SprintDialog({ draft, revision, sprints, close, busy, waiting, error, save, url }) {
   const { action, items, sprint } = draft;
   const [checking, wait] = useState(false);
   const [validation, report] = useState('');
-  const stale = draft.revision !== revision;
+  // A new sprint draft is independent of pending moves. Freeze the
+  // revision on first submit so a lost reply cannot create another copy.
+  const [submittedAt, freeze] = useState(null);
+  const expected = action === 'create' ? submittedAt ?? revision : draft.revision;
+  const stale = expected !== revision;
   const blocked = action === 'toggle' && sprints.some((s) => s.state === 'active');
   async function submit(e) {
     e.preventDefault();
-    if (busy || checking || stale || blocked) return;
+    if (waiting || checking || stale || blocked) return;
     const values = Object.fromEntries(new FormData(e.currentTarget));
     const command = { action };
     report('');
     if (action === 'toggle') command.enabled = false;
-    if (['start', 'close', 'edit'].includes(action)) command.sprint = sprint._id;
+    if (['start', 'close', 'edit', 'cancel'].includes(action)) command.sprint = sprint._id;
     if (action === 'close') command.destination = values.destination === 'backlog' ? null : values.destination;
     if (action === 'create' || action === 'edit') {
       if (!values.name.trim() || !values.goal.trim()) return report('Enter a sprint name and goal.');
@@ -224,7 +240,8 @@ export default function SprintDialog({ draft, revision, sprints, close, busy, er
         wait(false);
       }
     }
-    await save(command, draft.revision);
+    freeze(expected);
+    await save(command, expected);
   }
 
   return (
@@ -234,15 +251,19 @@ export default function SprintDialog({ draft, revision, sprints, close, busy, er
           {action === 'plan' ? (
             <PlanFields items={items} sprints={sprints} />
           ) : action === 'create' || action === 'edit' ? (
-            <SprintFields sprint={action === 'edit' ? sprint : null} />
+            <>
+              {action === 'edit' && <small>{sprintLabel(sprint, sprints)}</small>}
+              <SprintFields sprint={action === 'edit' ? sprint : null} />
+            </>
           ) : <Confirmation {...{ action, sprint, sprints }} />}
           {stale && !busy && (
             <p role="alert">The project changed. Close this dialog and review the latest plan before trying again.</p>
           )}
+          {waiting && !busy && <small role="status">Waiting for the current plan to refresh…</small>}
           {!stale && (validation || error) && <p role="alert">{validation || error}</p>}
           <div className="actions">
-            <button type="button" className="btn" onClick={close}>Cancel</button>
-            <button className="btn primary" disabled={blocked || stale}>
+            <button type="button" className="btn" onClick={close}>{action === 'cancel' ? 'Keep sprint' : 'Cancel'}</button>
+            <button className="btn primary" disabled={blocked || stale || waiting}>
               {busy || checking ? 'Saving…' : actions[action]}
             </button>
           </div>

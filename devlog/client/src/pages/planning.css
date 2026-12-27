@@ -303,3 +303,16 @@
 @media (max-width: 405px) {
   .sprint-form .field-grid { grid-template-columns: minmax(0, 1fr); }
 }
+.plan-grip[aria-disabled=true] {
+  color: var(--muted);
+  opacity: .55;
+  cursor: wait;
+}
+.sprint-heading select, .sprint-form select {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.sprint-form p, .sprint-form small {
+  overflow-wrap: anywhere;
+}

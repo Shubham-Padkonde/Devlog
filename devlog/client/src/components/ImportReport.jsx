@@ -64,6 +64,8 @@ function RowDetail({ data, workflow }) {
     ['Jira alias', data.originalKey],
     ['Description', data.description],
     ['Status', workflow.find((lane) => lane.id === data.status)?.name],
+    ['Story points', data.points?.toString()], ['Effort hours', data.hours?.toString()],
+    ['Backlog order', data.planOrder?.toString()],
     ['Type', data.type], ['Priority', data.priority], ['Labels', data.labels.join(', ')],
     ['Assignee', person(data.sourceAssignee, data.sourceAssigneeId, data.assignee)],
     ['Reporter', person(data.sourceReporter, data.sourceReporterId, data.reporter)],

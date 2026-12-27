@@ -240,3 +240,208 @@ async function handleDrag(page, from, to, target) {
   await page.mouse.move(end.x + 12, end.y + 12, { steps: 15 });
   await page.mouse.up();
 }
+
+async function reorder(page, issueId, key) {
+  const grip = button(region(page, 'Backlog'), 'Reorder ' + issueId);
+  await grip.press('Space');
+  await page.keyboard.press(key);
+  await page.keyboard.press('Space');
+}
+
+const planningApi = '**/api/projects/*/planning';
+function pauseWrites(page) {
+  const started = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const requests = [];
+  const installed = page.route(planningApi, async route => {
+    const request = route.request();
+    if (request.method() === 'POST') {
+      requests.push(request.postDataJSON());
+      started.resolve();
+      await resume.promise;
+    }
+    await route.continue();
+  });
+  return { started: started.promise, resume: resume.resolve, requests, installed };
+}
+
+test('pending reorder protects the next dialog, refresh and consecutive keyboard moves', async ({ team }) => {
+  const next = await post(team.owner.page, 'issues', { projectId: team.project._id, title: 'Second' });
+  const page = await enable(team);
+  const list = region(page, 'Backlog');
+  const grip = button(list, 'Reorder ' + team.issue.issueId);
+  const rows = list.locator('.plan-link');
+  const wait = pauseWrites(page);
+  await wait.installed;
+  const refresh = Promise.withResolvers();
+  const reading = Promise.withResolvers();
+  await page.route(planningApi + '/items?*', async route => {
+    reading.resolve();
+    await refresh.promise;
+    await route.continue();
+  });
+  try {
+    await reorder(page, team.issue.issueId, 'ArrowDown');
+    await wait.started;
+    await expect(grip).toBeDisabled();
+    await expect(page.locator('.plan-controls')).toContainText('Saving');
+    await handleDrag(page, list, list, next.issueId);
+    expect(wait.requests).toHaveLength(1);
+    await button(page, 'New sprint').click();
+    const modal = dialog(page);
+    await expect(modal).toBeVisible();
+    await expect(grip).toHaveAttribute('aria-disabled', 'true');
+    await expect(field(modal, 'Sprint name')).toBeEditable();
+    await field(modal, 'Sprint name').fill('Keep this draft');
+    wait.resume();
+    await reading.promise;
+    await expect(page.getByText('Plan updated', { exact: true })).toBeVisible();
+    await expect(modal).toBeVisible();
+    await expect(field(modal, 'Sprint name')).toHaveValue('Keep this draft');
+    await button(modal, 'Cancel').click();
+    await expect(grip).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.locator('.plan-controls')).toContainText('Refreshing');
+    await grip.press('Space');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Space');
+    expect(wait.requests).toHaveLength(1);
+    refresh.resolve();
+    await live(page);
+    await expect(grip).toBeEnabled();
+    await expect(rows).toHaveText([next.title, team.issue.title]);
+    await reorder(page, team.issue.issueId, 'ArrowUp');
+    await expect(rows).toHaveText([team.issue.title, next.title]);
+    await live(page);
+    await expect(grip).toBeFocused();
+    expect(wait.requests.map(r => r.expectedRevision)).toEqual([
+      wait.requests[0].expectedRevision, wait.requests[0].expectedRevision + 1,
+    ]);
+  } finally {
+    wait.resume();
+    refresh.resolve();
+  }
+});
+
+test('duplicate sprint names have distinct destinations, carryover and safe cancellation', async ({ team }) => {
+  const page = await enable(team);
+  const modal = dialog(page);
+  const issue = team.issue;
+  const one = await create(page, 'Catalog', 'Track new editions');
+  const two = await create(page, 'Catalog', 'Check prices');
+  const three = await create(page, 'Catalog', 'Ship the catalog');
+  const sprint = field(page, 'Sprint');
+  const label = (select, id) => select.locator('option[value="' + id + '"]');
+  for (const id of [one, two, three]) {
+    await expect(label(sprint, id)).toContainText('#' + id.slice(-6));
+    await expect(label(sprint, id)).toContainText('2026-12-21 – 2026-12-30');
+  }
+  await plan(page, issue.issueId).click();
+  const destination = modal.getByRole('combobox', { name: 'Destination', exact: true });
+  await expect(label(destination, three)).toContainText('#' + three.slice(-6));
+  await destination.selectOption(three);
+  await submit(page, 'Apply changes');
+  await button(page, 'Start sprint').click();
+  await expect(modal).toContainText('#' + three.slice(-6));
+  await submit(page, 'Start sprint');
+  await button(page, 'Complete sprint').click();
+  const target = modal.getByRole('combobox', { name: 'Unfinished work', exact: true });
+  await expect(label(target, one)).toContainText('#' + one.slice(-6));
+  await expect(label(target, two)).toContainText('#' + two.slice(-6));
+  await target.selectOption(two);
+  if (process.env.PLANNING_EVIDENCE) {
+    await page.screenshot({ path: process.env.PLANNING_EVIDENCE + '/carryover.png' });
+  }
+  await submit(page, 'Complete sprint');
+  await link(page, 'Planning').click();
+  await sprint.selectOption(two);
+  await expect(region(page, 'Sprint issues')).toContainText(issue.title);
+  await expect(button(page, 'Cancel sprint')).toHaveCount(0);
+  await sprint.selectOption(one);
+  await expect(region(page, 'Sprint issues')).toContainText('No issues planned');
+  const extra = await post(page, 'issues', { projectId: team.project._id, title: 'Unscheduled edition' });
+  await plan(page, extra.issueId).click();
+  await destination.selectOption(one);
+  await submit(page, 'Apply changes');
+  await button(page, 'Cancel sprint').click();
+  await expect(modal).toContainText('#' + one.slice(-6));
+  if (process.env.PLANNING_EVIDENCE) {
+    await page.screenshot({ path: process.env.PLANNING_EVIDENCE + '/cancel.png' });
+  }
+  await button(modal, 'Keep sprint').click();
+  await expect(region(page, 'Sprint issues')).toContainText(extra.title);
+  await button(page, 'Cancel sprint').click();
+  await submit(page, 'Cancel sprint');
+  await expect(label(sprint, one)).toHaveCount(0);
+  await expect(region(page, 'Backlog')).toContainText(extra.title);
+  await expect(region(page, 'Sprint issues')).toContainText(issue.title);
+  await page.reload();
+  await expect(region(page, 'Sprint issues')).toContainText(issue.title);
+});
+
+test('a failed move and a real revision conflict preserve the server order and allow retry', async ({ team }) => {
+  const title = 'Review changes';
+  await post(team.owner.page, 'issues', { projectId: team.project._id, title });
+  const page = await enable(team);
+  const { issue } = team;
+  const rows = region(page, 'Backlog').locator('.plan-link');
+  const grip = button(page, 'Reorder ' + issue.issueId);
+  await page.route(planningApi, route => route.request().method() === 'POST'
+    ? route.fulfill({ status: 503, json: { message: 'Save unavailable. Please retry.' } })
+    : route.continue());
+  await reorder(page, issue.issueId, 'ArrowDown');
+  await expect(page.getByText('Save unavailable. Please retry.', { exact: true })).toBeVisible();
+  await expect(rows).toHaveText([issue.title, title]);
+  await expect(grip).toBeEnabled();
+  await page.unroute(planningApi);
+  const wait = pauseWrites(page);
+  await wait.installed;
+  const stale = page.waitForResponse(r =>
+    r.url().endsWith('/planning') && r.request().method() === 'POST' && r.status() === 409);
+  const remote = 'Added by another planner';
+  try {
+    await reorder(page, issue.issueId, 'ArrowDown');
+    await wait.started;
+    await post(team.member.page, 'issues', { projectId: team.project._id, title: remote });
+  } finally {
+    wait.resume();
+  }
+  await stale;
+  await expect(page.getByText('Planning changed. Refresh and try again.')).toBeVisible();
+  await expect(rows).toHaveText([issue.title, title, remote]);
+  await live(page);
+  await expect(grip).toBeEnabled();
+  await reorder(page, issue.issueId, 'ArrowDown');
+  await expect(rows).toHaveText([title, issue.title, remote]);
+  await live(page);
+  await page.reload();
+  await expect(rows).toHaveText([title, issue.title, remote]);
+});
+
+test('decimal capacity distinguishes a known zero, an unknown estimate and one hundredth over budget', async ({ team }) => {
+  const projectId = team.project._id;
+  const cards = [team.issue];
+  for (const title of ['Second', 'Known zero', 'Unknown']) {
+    cards.push(await post(team.owner.page, 'issues', { projectId, title }));
+  }
+  const page = await enable(team);
+  const modal = dialog(page);
+  const sprint = await create(page, 'Small fixes', 'Polish line items', '0.30');
+  const overview = region(page, 'Sprint overview');
+  for (const [i, value] of ['0.10', '0.20', '0', ''].entries()) {
+    await plan(page, cards[i].issueId).click();
+    await modal.getByRole('combobox', { name: 'Destination', exact: true }).selectOption(sprint);
+    await field(modal, 'Story points').fill(value);
+    await field(modal, 'Effort (hours)').fill(value);
+    await submit(page, 'Apply changes');
+  }
+  await expect(overview).toContainText('0.3 / 0.3 pts · 0.3 h');
+  await expect(overview).toContainText('1 unestimated');
+  await expect(overview.locator('.sprint-warning')).toHaveCount(0);
+  await plan(page, cards[2].issueId).click();
+  await field(modal, 'Story points').fill('0.01');
+  await submit(page, 'Apply changes');
+  await expect(overview).toContainText('0.01 pts over capacity');
+  await button(page, 'Start sprint').click();
+  await expect(modal).toContainText('The plan exceeds your 0.3 point capacity.');
+  await button(modal, 'Cancel').click();
+});

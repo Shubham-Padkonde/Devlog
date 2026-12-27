@@ -13,7 +13,8 @@ function addBytes(current, text) {
 // The parser can accept a file but exclude a row or skip part of its contents.
 async function csvWarning(file, totals) {
   try {
-    const { rows } = await parseJira(Readable.from([file]));
+    const { rows, workflowWarning } = await parseJira(Readable.from([file]));
+    if (workflowWarning) return workflowWarning;
     if (!rows.length) return 'This CSV contains only column headings.';
     if (rows.some(row => row.outcome !== 'ready')) {
       return 'Some issues would be rejected or excluded. Check field lengths and visibility.';

@@ -33,6 +33,7 @@ function Fields({ draft, update, members, project, create }) {
           <label>
             Status
             <select {...bind('status')}>
+              {!draft.status && <option value="" disabled>Choose a status</option>}
               {columns(project).map(({ id: k, name: v }) => (
                 <option key={k} value={k}>
                   {v}
@@ -129,7 +130,7 @@ export function CreateIssue({ initial, close }) {
   const firstStatus = (p, key) =>
     columns(p).find((c) => c.id === key)?.id ||
     columns(p).find((c) => c.category === 'backlog')?.id ||
-    columns(p)[0].id;
+    columns(p).find((c) => c.category !== 'done')?.id || '';
   const [draft, update] = useState({
     priority: 'medium',
     type: 'Task',
@@ -145,6 +146,7 @@ export function CreateIssue({ initial, close }) {
   if (!project) return null;
   function submit(e) {
     e.preventDefault();
+    if (!draft.status) return report('Choose a status or ask the owner to add an open column in Workflow.');
     if (draft.assignee && !project.members.some((m) => m._id === draft.assignee))
       return report('Choose a current project member.');
     if (!draft.title.trim()) return report('A title is required.');
@@ -186,6 +188,9 @@ export function CreateIssue({ initial, close }) {
               ))}
             </select>
           </label>
+          {!draft.status && (
+            <p role="status">This workflow has only completed columns. The owner can add an open column in Workflow.</p>
+          )}
           <Fields
             draft={draft}
             update={(name, value) => update({ ...draft, [name]: value })}

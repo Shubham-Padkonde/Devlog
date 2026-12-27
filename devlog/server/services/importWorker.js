@@ -5,6 +5,7 @@ const Issue = require('../models/Issue');
 const Project = require('../models/Project');
 const Comment = require('../models/Comment');
 const User = require('../models/User');
+const { withOpenLane } = require('./importWorkflow');
 const { transaction, discard } = require('./importLedger');
 const { canImport, pending, reserve } = require('./importPlan');
 
@@ -37,6 +38,9 @@ async function prepare(job, session) {
       sourceAssigneeId: data.sourceAssigneeId, sourceReporterId: data.sourceReporterId,
       sourceAssignee: data.sourceAssignee, sourceReporter: data.sourceReporter,
       sourceCreated: data.created, sourceUpdated: data.updated, sourceResolved: data.resolved,
+      ...(data.points != null && { points: data.points }),
+      ...(data.hours != null && { hours: data.hours }),
+      ...(data.planOrder != null && { planOrder: data.planOrder }),
       order: number, contentVersion: 0, __v: 0, parent: data.parent ? byKey.get(data.parent).issue : null,
       blockedBy: deps.map(target => target.issue), blockedMs: 0, comments: [], commentCount: data.comments.length,
     };
@@ -53,13 +57,15 @@ async function prepare(job, session) {
 // numbers and makes a private board and its entire discussion visible. It is
 // bounded by the file/row limits. A crash aborts all writes in this step.
 async function publish(job, session) {
-  const warning = await reserve(job, session);
+  // Older staged jobs can predate the open-column preview safeguard.
+  const { workflow, workflowWarning } = withOpenLane(job.projectKey, job.mapping.workflow);
+  const warning = workflowWarning ? 'Cancel and preview this job again. ' + workflowWarning : await reserve(job, session);
   if (warning) {
     job.set({ state: 'paused', message: warning });
     await job.save({ session });
     return;
   }
-  const { workflow, labels } = job.mapping;
+  const { labels } = job.mapping;
   const now = new Date();
   const total = job.totals.ready;
   const sequence = await mongoose.model('Sequence').findOneAndUpdate(

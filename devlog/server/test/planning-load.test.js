@@ -101,7 +101,13 @@ test('10,000 issues, 10 independent planners and a contested position in one bac
   const readTime = performance.now() - finished;
   assert.equal(report.body.totals.committed, 1000);
   assert.equal(report.body.totals.carryover, 1000);
-  assert.equal(report.body.rows.length, 1000);
+  assert.equal(report.body.total, 1000);
+  assert.equal(report.body.rows.length, 20);
+  const last = await apis[4].get('/api/projects/' + project.id + '/sprints/' + sprint + '/report')
+    .query({ revision: report.body.projectRevision, page: 50 }).expect(200);
+  assert.equal(last.body.rows.length, 20);
+  assert.equal(new Set([...report.body.rows,...last.body.rows].map(r => r.issue)).size, 40);
+  assert.deepEqual(last.body.totals, report.body.totals);
   await owner.post(path).send(close).expect(200);
   assert.equal((await read(owner,1)).total, 9950);
   t.diagnostic('1k issue sprint start ' + ms(active-starting) + ', close ' + ms(finished-active) +

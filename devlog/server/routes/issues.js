@@ -127,7 +127,8 @@ router.post('/', async (req, res) => {
     verifyAssignee(project, input);
     normalizeLabels(project, input);
     const lanes = columns(project);
-    input.status ??= (lanes.find((c) => c.category === 'backlog') || lanes[0]).id;
+    input.status ??= (lanes.find(c => c.category === 'backlog') || lanes.find(c => c.category !== 'done'))?.id;
+    if (!input.status) fail(409, 'Ask the project owner to add an open column in Workflow.');
     input.category = column(project, input.status).category;
     project.revision++;
     await project.save({ session });

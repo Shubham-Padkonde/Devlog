@@ -33,7 +33,8 @@ function Section({ label, items, children, open = false, note, accept }) {
 
 export default function JiraMapping({ plan, options, update, user }) {
   const columns = options.columns || plan.columns;
-  const ignored = columns.filter((field, index) => field === 'ignore' && index !== plan.aliasColumn).length;
+  const ignored = columns.filter((field, index) => field === 'ignore' && index !== plan.aliasColumn &&
+    (!plan.fixedColumns?.[index] || plan.fixedColumns[index] === 'Reference only')).length;
   const remapped = columns.some((value, i) => plan.columns[i] !== value);
   const targets = {
     people: { unmapped: 'Unmapped', me: 'Me · ' + user.name },
@@ -52,11 +53,14 @@ export default function JiraMapping({ plan, options, update, user }) {
     <div className="mapping">
       <p>{columns.length - ignored} of {columns.length} columns mapped. {ignored} skipped.
         {' '}Repeated comment and label columns are kept in file order.</p>
+      {plan.fixedColumns && <p>DevLog uses the exported reporting category for each status.
+        Review these choices under Statuses. Sprint and release references stay in the file.</p>}
       <Section label="CSV columns" items={plan.headers} open>
         {(header, i) => (
           <div className="mapping-row" key={i}>
             <span><small>{i + 1}</small> {header || 'Untitled column'}</span>
             {i === plan.aliasColumn ? <span className="mapping-locked">Historical Jira alias</span>
+              : plan.fixedColumns?.[i] ? <span className="mapping-locked">{plan.fixedColumns[i]}</span>
               : plan.locked?.[i] ? <span className="mapping-locked">Skipped · protected or unsupported</span> : (
               <select aria-label={'Column ' + (i + 1) + ' ' + header}
                 value={columns[i]} onChange={(event) => setColumn(i, event.target.value)}>

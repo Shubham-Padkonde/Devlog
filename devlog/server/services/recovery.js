@@ -89,6 +89,16 @@ function checkWorkflow(lanes) {
   }
 }
 
+function validEstimate(value, maximum) {
+  if (value == null) return true;
+  // The raw snapshot reader deliberately leaves BSON numeric wrappers intact.
+  if (!['Double', 'Int32', 'Long'].includes(value._bsontype) && typeof value !== 'number') return false;
+  const n = Number(value);
+  return n >= 0 && n <= maximum && Math.round(n * 100) / 100 === n;
+}
+
+const estimates = row => validEstimate(row.hours, 10000) && validEstimate(row.points, 1000);
+
 // A queued job has a reserved project ID but no visible board. Its normalized
 // rows use source keys until prepared, then issue IDs. Validate both against
 // the same reservation, including edges crossing the last batch boundary.
@@ -104,7 +114,8 @@ function checkStaging(job, rows) {
     const prepared = Number(row.number) <= Number(job.processed);
     requireLink(prepared ? row.prepared?.card && !row.data : row.data && !row.prepared);
     const card = prepared ? row.prepared.card : row.data;
-    requireLink(card.status && card.category && Array.isArray(card.blockedBy));
+    requireLink(card.status && card.category && Array.isArray(card.blockedBy) && estimates(card) &&
+      !card.sprint && !card.release && (card.planOrder == null || Number.isFinite(Number(card.planOrder))));
     checkStatus(job.mapping, card);
     if (prepared) {
       requireLink(same(card._id, row.issue) && same(card.project, job.project) &&
@@ -200,7 +211,6 @@ function checkPlanning(rows, projects, issues, collaborator, author) {
     new Date(value).toISOString().startsWith(value);
   const measure = (value, max = Number.MAX_SAFE_INTEGER) =>
     value == null || (Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= max);
-  const estimates = row => measure(row.hours, 10000) && measure(row.points, 1000);
   requireLink(sprints.size === rows.sprints.length && releases.size === rows.releases.length);
   for (const r of rows.releases) {
     const project = projects.get(String(r.project));
@@ -210,7 +220,7 @@ function checkPlanning(rows, projects, issues, collaborator, author) {
     const p = projects.get(String(s.project));
     const days = (Date.parse(s.endDate) - Date.parse(s.startDate)) / 86400000;
     requireLink(p && s.name && s.goal && day(s.startDate) && day(s.endDate) && days >= 0 && days < 90 &&
-      measure(s.capacity, 1000000) && ['planned','active','closed'].includes(s.state));
+      validEstimate(s.capacity, 1000000) && ['planned','active','closed'].includes(s.state));
     requireLink(s.state === 'planned' ? !s.startedAt : date(s.startedAt));
     if (s.state === 'active') {
       requireLink(p.planning && !active.has(String(s.project)));

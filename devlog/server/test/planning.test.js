@@ -188,7 +188,89 @@ test('a real Jira completion cannot enter a sprint until reopened, rollback pres
   assert.deepEqual([t.committed, t.added, t.completed, t.carryover, t.leadCount, t.cycleCount], [1,1,1,1,0,1]);
 });
 
+test('a default issue cannot silently become Done on a legacy import', async () => {
+  const { p, post, read } = await fixture(0);
+  const done = { id: 'done', name: 'Review', category: 'done' };
+  await Project.updateOne({ _id: p._id }, { workflow: [done] });
+  const create = status => owner.post('/api/issues').send({ projectId: p.id, title: 'New work', status });
+  await create().expect(409);
+  assert.equal(await Issue.countDocuments({ project: p._id }), 0);
+  await create('done').expect(201);
+  const lane = { id: 'in-progress', name: 'Started', category: 'in-progress' };
+  await Project.updateOne({ _id: p._id }, { workflow: [done, lane] });
+  const { body } = await create().expect(201);
+  assert.equal(body.status, 'in-progress');
+  await post(enable);
+  const backlog = await read();
+  assert.equal(backlog.total, 1);
+  assert.equal(backlog.items[0]._id, body._id);
+});
+
+test('planned cancellation is atomic, preserves work and refuses active or historical destinations', async () => {
+  const { cards, post, plan, read, path, revision } = await fixture(3);
+  await post(enable);
+  const create = () => post({ action: 'create', ...details });
+  const [first, second, third] = [await create(), await create(), await create()];
+  const cancel = sprint => ({ action: 'cancel', sprint });
+  await plan(cards.slice(0,2), { sprint: first, points: 0.2, hours: 0 });
+  await post(cancel(first), 403, member);
+  const stale = await revision();
+  await plan([cards[2]], { sprint: second });
+  await post({ ...cancel(first), expectedRevision: stale }, 409);
+  const token = randomUUID();
+  const data = { ...cancel(first), expectedRevision: await revision() };
+  const retry = () => owner.post(path).set('Idempotency-Key', token).send(data).expect(200);
+  await retry();
+  await retry();
+  assert.equal(await Sprint.findById(first), null);
+  const back = await read();
+  assert.deepEqual(back.items.map(key), cards.slice(0,2).map(key));
+  assert.equal(back.items[0].points, 0.2);
+  assert.equal(back.items[0].hours, 0);
+  assert.equal(back.items[0].__v, 2);
+  await post({ action: 'start', sprint: second });
+  await post(cancel(second), 409);
+  await post({ action: 'close', sprint: second, destination: third });
+  await post(cancel(second), 409);
+  await post(cancel(third), 409);
+  assert.equal((await read({ sprint: third })).items[0]._id, key(cards[2]));
+});
+
+test('hundredths agree on capacity, completed totals, fractional hours and velocity with zero and missing estimates', async () => {
+  const { path, cards, post, plan, report, p } = await fixture(4);
+  await post(enable);
+  const sprint = await post({ action: 'create', ...details, capacity: 0.3 });
+  for (const [i, n] of [0.1, 0.2, 0, null].entries())
+    await plan([cards[i]], { sprint, points: n, hours: n });
+  const check = async () => {
+    const s = (await owner.get(path).expect(200)).body.sprints[0];
+    assert.deepEqual([s.points,s.hours,s.unestimated,s.points > s.capacity], [0.3,0.3,1,false]);
+  };
+  await check();
+  await post({ action: 'start', sprint });
+  await owner.post('/api/issues/bulk').send({
+    projectId: p.id, items: await versions(cards), change: { status: 'done' },
+  }).expect(200);
+  assert.equal((await report(sprint)).totals.completedPoints, 0.3);
+  await post({ action: 'close', sprint, destination: null });
+  await check();
+  const { totals, velocity } = await report(sprint);
+  assert.deepEqual([totals.completedPoints, totals.unestimated, velocity[0].points, velocity[0].unestimated],
+    [0.3,1,0.3,1]);
+});
+
 test('8 + 1 − 1 = 6 delivered + 2 carried survives workflow changes, deletion, restart, encrypted recovery and replay', async () => {
+  // Give the end-to-end rehearsal fresh clients and its own request budget.
+  // Keep the production rate limiter active throughout the scenario.
+  await stop();
+  await start('devlog_planning');
+  for (const api of [owner, second]) await api.post('/api/auth/login').send(login).expect(200);
+  const peer = client(1);
+  const { body } = await peer.post('/api/auth/register').send({
+    name: 'Peer', email: 'closeout@example.test', password: randomUUID(),
+  }).expect(201);
+  member = peer;
+  colleague = body.user._id;
   const { path, base, p, cards, revision, post, plan, read, report, move } = await fixture(9);
   await post(enable);
   const sprint = await post({ action: 'create', ...details });
@@ -227,10 +309,23 @@ test('8 + 1 − 1 = 6 delivered + 2 carried survives workflow changes, deletion,
   assert.deepEqual([t.leadCount,t.cycleCount,t.completedPoints,t.throughput], [6,1,12,6]);
   assert.deepEqual((await read({ sprint: next })).items.map(key), cards.filter((_,i) => i === 6 || i === 8).map(key));
   assert.deepEqual((await read()).items.map(key), [key(cards[7])]);
+  const histories = async data => {
+    const result = [];
+    for (const row of data.rows) {
+      assert.equal(row.history, undefined);
+      const response = await owner.get(base + '/sprints/' + sprint + '/report')
+        .query({ issue: row.issue, revision: data.projectRevision }).expect(200);
+      assert.ok(response.body.history.length > 0);
+      assert.equal(response.body.next, null);
+      result.push(response.body.history);
+    }
+    return result;
+  };
+  const originalHistory = await histories(initial);
   const verify = async () => {
     const current = await report(sprint);
     for (const field of ['totals','series','velocity']) assert.deepEqual(current[field], initial[field]);
-    assert.deepEqual(current.rows.map(r => r.history), initial.rows.map(r => r.history));
+    assert.deepEqual(await histories(current), originalHistory);
   };
   await move(cards[0], 'backlog');
   await verify();
@@ -267,6 +362,8 @@ test('8 + 1 − 1 = 6 delivered + 2 carried survives workflow changes, deletion,
     data.counts[name] = original.length;
   };
   broken('sprintfacts', f => f.kind === 'finish');
+  broken('sprintfacts', f => f.kind === 'finish', f => { f.points = 0.123; });
+  broken('sprints', s => String(s._id) === sprint, s => { s.capacity = '0.1'; });
   broken('sprintfacts', f => f.kind === 'commit', f => { f.category = 'done'; });
   broken('sprintfacts', f => f.kind === 'move', f => { f.blockedMs = -1; });
   broken('issues', i => String(i.sprint) === next, i => { i.sprint = p._id; });

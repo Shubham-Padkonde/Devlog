@@ -41,3 +41,31 @@ test('owner reorders workflow, adds a label, sees limits and maps occupied lanes
   await expect(member.getByRole('region', { name: 'Testing' }).locator('.card')).toHaveCount(2);
   await expect(member.getByRole('region', { name: 'Intake' })).toHaveCount(0);
 });
+
+test('legacy all-Done boards require a deliberate status selection and prefer an open lane once available', async ({ team }) => {
+  const { page } = team.owner;
+  const Project = require('../models/Project');
+  const done = { id: 'done', name: 'Shipped', category: 'done' };
+  const target = { _id: team.project._id };
+  await Project.updateOne(target, { workflow: [done], $inc: { revision: 1 } });
+  await require('../models/Issue').updateMany({ project: team.project._id }, { status: 'done', category: 'done' });
+  await page.goto(team.board);
+  await live(page);
+  const dialog = page.getByRole('dialog');
+  await page.locator('.topbar .primary').click();
+  await expect(dialog.getByText(/only completed columns/)).toBeVisible();
+  await field(dialog, 'Title').fill('Fresh open work');
+  await button(dialog, 'Create issue').click();
+  await expect(dialog.getByRole('alert')).toContainText('Choose a status');
+  await button(dialog, 'Cancel').click();
+  await Project.updateOne(target, { $push: { workflow: {
+    id: 'in-progress', name: 'Start here', category: 'in-progress',
+  } }, $inc: { revision: 1 } });
+  await page.reload();
+  await live(page);
+  await page.locator('.topbar .primary').click();
+  await field(dialog, 'Title').fill('Fresh open work');
+  await button(dialog, 'Create issue').click();
+  await expect(page.getByRole('region', { name: 'Start here' }).locator('.card')).toContainText('Fresh open work');
+  await expect(page.getByRole('region', { name: 'Shipped' }).locator('.card')).toHaveCount(1);
+});

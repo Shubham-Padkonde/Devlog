@@ -45,15 +45,17 @@ export default function ProjectExport({ project, close }) {
   }
   return (
     <Modal label="Export project" close={close} busy={busy}>
-      <p className="project-warning">Download a copy of <strong>{project.name}</strong>. Keep this file private.
-        It can include descriptions, comments, historical names and Jira account IDs.</p>
-      <p><strong>JSON</strong> preserves structured issue data, workflow and relationships.</p>
-      <p><strong>CSV</strong> uses Jira keys when consistent, otherwise DevLog keys.
-        Original Jira keys are kept separately. Labels and comments can span repeated columns.
-        Comments include author and date in JSON.</p>
-      <small>Downloads support up to 64 MiB and 128 CSV columns. CSV re-import allows 8 MiB,
-        10,000 rows, 100 comments per issue and 20,000 comments per file.
-        Neither format restores accounts, permissions or complete activity history.</small>
+      <p className="project-warning"><strong>{project.name}</strong> · Portable export.
+        Keep comments, historical names and Jira IDs private.</p>
+      <p><strong>JSON</strong> includes issues, links, the full workflow, sprints, scope changes and release details.
+        Use it for analysis. DevLog cannot import JSON.</p>
+      <p><strong>CSV</strong> transfers issues, links, labels, comments, Jira aliases, status categories,
+        points, effort and backlog order. Sprint and release names and IDs are references only.
+        History, empty columns, work limits and assignments do not transfer automatically.</p>
+      <p>Use a database backup for full recovery. Both downloads exclude accounts, permissions,
+        private views, review history, GitHub links, provider activity and automation settings.</p>
+      <small>Downloads allow 64 MiB and 128 CSV columns. CSV re-import allows 8 MiB,
+        10,000 rows, 100 comments per issue and 20,000 comments per file.</small>
       {warning && <p role="alert">{warning.message} Choose JSON to preserve the data,
         or download this CSV for inspection.</p>}
       {error && <p role="alert">{error}</p>}

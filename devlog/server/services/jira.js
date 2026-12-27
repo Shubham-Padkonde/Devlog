@@ -1,4 +1,4 @@
-const { createHash } = require('node:crypto');
+const { importedLane, withOpenLane } = require('./importWorkflow');
 const { z } = require('zod');
 const { fail } = require('./access');
 const { categories } = require('./workflow');
@@ -118,12 +118,20 @@ const optionsSchema = z.strictObject({
   people: z.array(target(['me', 'unmapped']).extend({ accountId: source.optional() })).max(500).optional(),
 });
 
+// Only a marked DevLog export may set these reserved values. A Jira custom
+// heading with the same spelling is still an ordinary unmapped field.
+const portable = new Map([
+  ['status category', 'category'], ['story points', 'points'],
+  ['effort hours', 'hours'], ['backlog order', 'planOrder'],
+]);
 function layout(headers, requested) {
   if (headers.some((s) => s.length > 160)) invalid('Keep column headings within 160 characters.');
   if (requested && requested.length !== headers.length) invalid('Map each CSV heading once.');
   const seen = new Set();
   const headings = headers.map(normalized);
   const devlog = headings.includes('devlog csv');
+  if (devlog && headings.filter(name => name === 'devlog csv').length !== 1)
+    invalid('Keep only one DevLog CSV marker.');
   if (devlog && headings.filter(name => name === 'original key').length > 1)
     invalid('Keep only one Original key column.');
   return headings.map((name, i) => {
@@ -132,11 +140,15 @@ function layout(headers, requested) {
     const secret = /password|secret|token|credential|authorization|api key/.test(name);
     const marker = name === 'devlog csv';
     const alias = devlog && name === 'original key';
-    const skipped = /attachment/.test(name) ? 'Attachments skipped.'
+    const metadata = devlog && portable.get(name);
+    if (metadata && headings.indexOf(name) !== i) invalid('Duplicate DevLog planning column.');
+    const reference = devlog && ['release', 'release id', 'sprint', 'sprint id'].includes(name);
+    const skipped = reference ? 'Sprint and release references are for inspection only.'
+      : /attachment/.test(name) ? 'Attachments skipped.'
       : /sprint|history/.test(name) ? 'Sprint or history skipped.'
       : /custom field|customfield/.test(name) ? 'Custom field skipped.'
       : 'Unmapped field skipped.';
-    const locked = restricted || secret || marker || alias || /attachment|sprint|history/.test(name);
+    const locked = restricted || secret || marker || alias || !!metadata || reference || /attachment|sprint|history/.test(name);
     let field = requested?.[i] ?? (locked ? 'ignore' : original || 'ignore');
     if (locked && field !== 'ignore') invalid('Protected or unsupported columns cannot be mapped.');
     if (!repeatable.has(field) && seen.has(field)) {
@@ -144,7 +156,7 @@ function layout(headers, requested) {
       field = 'ignore';
     }
     seen.add(field);
-    return { field, locked, restricted, secret, marker, alias, skipped, original };
+    return { field, locked, restricted, secret, marker, alias, metadata, reference, skipped, original };
   });
 }
 
@@ -167,13 +179,18 @@ function stage(cells, number, bad, schema) {
     reject(row, bad ? 'Invalid quoting.' : 'Column count differs from the header.');
     return { row };
   }
-  const marked = schema.some((s, i) => s.marker && cells[i] === '1');
+  const version = cells[schema.findIndex(s => s.marker)];
+  const marked = version === '1' || version === '2';
   const values = Object.create(null);
   for (let i = 0; i < cells.length; i++) {
-    const { field, original, restricted, secret, marker, alias, skipped } = schema[i];
+    const { field, original, restricted, secret, marker, alias, metadata, skipped } = schema[i];
     let value = cells[i];
     if (marked && /^'[\s\p{Cc}\p{Cf}]*[=+@'\-\t\r\n＝＋－＠]/u.test(value)) value = value.slice(1);
     value = value.trim();
+    if (marked && metadata) {
+      if (value) values[metadata] = value;
+      continue;
+    }
     if (marked && alias) {
       // A blank alias identifies a native card. Parent and blocker references
       // always use the file's Issue key, even when an alias matches another row.
@@ -198,6 +215,20 @@ function stage(cells, number, bad, schema) {
     row.key = key;
     if (values.id && !idPattern.test(values.id)) reject(row, 'Invalid source issue ID.');
     else row.sourceId = values.id ? 'id:' + values.id : 'key:' + key;
+  }
+  if ((version === '2' || values.category) && (!values.status || !categories.includes(values.category)))
+    reject(row, 'A DevLog status and valid reporting category are required.');
+  for (const [field, max] of [['points', 1000], ['hours', 10000]]) {
+    if (values[field] === undefined) continue;
+    if (!/^\d+(?:\.\d{1,2})?$/.test(values[field]) || Number(values[field]) > max)
+      reject(row, 'Invalid story points or effort hours.');
+    else values[field] = Number(values[field]);
+  }
+  if (values.planOrder !== undefined) {
+    const order = Number(values.planOrder);
+    if (!/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(values.planOrder) || !(Math.abs(order) <= Number.MAX_SAFE_INTEGER))
+      reject(row, 'Invalid backlog order.');
+    else values.planOrder = order;
   }
   if (values.originalKey && !keyPattern.test(values.originalKey)) reject(row, 'Invalid original issue key.');
   if (!values.title || values.title.length > 200) reject(row, 'Summary must contain 1–200 characters.');
@@ -318,8 +349,8 @@ function mappings(options, projectKey, identifiedNames) {
     return remember(field, value, { target: known || fallback }).target;
   }
   const lanes = new Map();
-  function lane(value, row) {
-    const known = categoryMap.get(normalized(value));
+  function lane(value, row, explicit) {
+    const known = explicit || categoryMap.get(normalized(value));
     if (!supplied.statuses.has(value) && (!known || value.length > 40)) {
       warn(row, 'Review the proposed status mapping.');
     }
@@ -332,15 +363,14 @@ function mappings(options, projectKey, identifiedNames) {
         reject(row, 'Map statuses to at most 12 destination columns.');
         return;
       }
-      const digest = createHash('sha256').update(JSON.stringify([projectKey, key, category])).digest('hex');
-      lanes.set(key, { id: 's-' + digest.slice(0, 24), name, category });
+      lanes.set(key, importedLane(projectKey, name, category));
     }
     const result = lanes.get(key);
     if (result.category !== category) invalid('Columns with the same name need the same category.');
     return result;
   }
   function finish() {
-    const result = { workflow: [...lanes.values()] };
+    const result = withOpenLane(projectKey, [...lanes.values()]);
     for (const [field, entries] of Object.entries(used)) {
       result[field] = [...entries.values()];
     }
@@ -448,7 +478,7 @@ function validate(staged, options, checkTime) {
     if (keys.get(row.key) > 1) reject(row, 'Duplicate issue key.');
     if (ids.get(v.id) > 1) reject(row, 'Duplicate source issue ID.');
     if (row.outcome !== 'ready') continue;
-    const lane = map.lane(v.status || 'Backlog', row);
+    const lane = map.lane(v.status || 'Backlog', row, v.category);
     if (!lane) continue;
     const tags = new Map(labels);
     for (const label of v.label || []) if (!tags.has(label.toLowerCase())) tags.set(label.toLowerCase(), label);
@@ -473,6 +503,9 @@ function validate(staged, options, checkTime) {
       assignee: map.person(v.assignee, v.assigneeId, row), reporter: map.person(v.reporter, v.reporterId, row),
       sourceAssignee: v.assignee || '', sourceReporter: v.reporter || '',
       // Keep the prior digest stable for unmarked, name-only Jira imports.
+      ...(v.points != null && { points: v.points }),
+      ...(v.hours != null && { hours: v.hours }),
+      ...(v.planOrder != null && { planOrder: v.planOrder }),
       ...(v.assigneeId && { sourceAssigneeId: v.assigneeId }),
       ...(v.reporterId && { sourceReporterId: v.reporterId }),
       ...(v.originalKey !== undefined && v.originalKey !== row.key && { originalKey: v.originalKey }),
@@ -512,6 +545,8 @@ async function parseJira(stream, options = {}) {
     return {
       headers, fields, columns: schema.map((s) => s.field), locked: schema.map((s) => s.locked),
       aliasColumn: schema.findIndex((s) => s.alias),
+      ...(schema.some(s => s.metadata) && { fixedColumns: schema.map(s =>
+        s.metadata ? 'DevLog field' : s.marker ? 'DevLog format' : s.reference ? 'Reference only' : null) }),
       ...validate(staged, parsed.data, checkTime),
     };
   } finally {

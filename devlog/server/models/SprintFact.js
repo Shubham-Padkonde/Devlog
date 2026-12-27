@@ -23,4 +23,5 @@ const schema = new mongoose.Schema({
 
 schema.index({ project: 1, sprint: 1, revision: 1, issue: 1 }, { unique: true });
 schema.index({ project: 1, kind: 1, sprint: 1 });
+schema.index({ project: 1, sprint: 1, issue: 1, revision: 1 });
 module.exports = mongoose.model('SprintFact', schema);

@@ -173,6 +173,9 @@ export default function JiraPreview({ finish, history }) {
               <Totals totals={plan.totals} preview />
               <small>Unresolved rows can also be ready. Check their reasons before continuing.</small>
               {plan.compareOnly && <p className="transfer-callout">Existing source found. Confirming will compare rows without writing changes.</p>}
+              {plan.addedBacklog && !plan.compareOnly && (
+                <p>All imported statuses are completed. New work will start in the empty <strong>{plan.addedBacklog}</strong> column.</p>
+              )}
               {plan.warning && <p className="transfer-callout" role="alert">{plan.warning}</p>}
               {!plan.canConfirm && !plan.warning && <p role="alert">Resolve the validation errors before confirming.</p>}
               <BoardPreview rows={plan.rows} workflow={plan.workflow} />

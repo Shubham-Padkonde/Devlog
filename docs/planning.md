@@ -17,13 +17,13 @@ The backlog lists open issues that are outside a sprint. It includes unscheduled
 * **Find issues** matches a title, DevLog key or historical Jira key. **Group by epic** groups an epic and its descendants by the nearest epic in their parent chain. A child can be scheduled independently. Clear the search and grouping before dragging to preserve the meaning of the visible order.
 * To move or estimate several issues, check rows in one list or use **Select page** and choose **Plan** with the selected count. A page holds up to 50 issues. In bulk mode, check the estimates you want to replace. Each selected issue gets the entered amount. Unchecked estimates stay intact. Leaving a checked estimate blank clears it.
 
-A single issue can have 0–1,000 story points and 0–10,000 hours. Both accept two decimal places. Zero is an explicit estimate. A blank value is unknown. Estimates remain on the issue when it moves between sprints.
+A single issue can have 0–1,000 story points and 0–10,000 hours. Both accept two decimal places. Zero is an explicit estimate. A blank value is unknown. Totals and capacity differences use integer hundredths. For example, 0.10 and 0.20 points fit a 0.30 budget exactly. Estimates remain on the issue when it moves between sprints.
 
 ## Set a goal and check capacity
 
 Choose **New sprint**. Enter the name and goal. Description and point capacity are optional. Choose the start and end dates or edit the duration. The window is 1–90 days inclusive, using UTC calendar dates so people in different time zones see the same plan. Owners start and complete sprints manually. Planned dates never trigger an automatic transition. The pencil edits these fields until closure.
 
-Use the **Sprint** selector to switch between the active sprint and future plans. Each holds up to 1,000 issues. The overview always covers the entire selected sprint, including issues outside a filter or page.
+Use the **Sprint** selector to switch between the active sprint and future plans. When names repeat, compare the UTC dates and the short reference beginning with #. The reference stays visible even in a narrow selector and distinguishes plans with the same dates. DevLog uses the full ID to assign work. Each holds up to 1,000 issues. The overview always covers the entire selected sprint, including issues outside a filter or page.
 
 | Indicator | How to read it |
 | --- | --- |
@@ -41,14 +41,22 @@ An in-progress sprint can gain or lose scope. An addition, removal or deletion r
 
 Choose **Complete sprint** and explicitly select the backlog or a planned sprint for unfinished work. Completed issues stay on the board. The [sprint report](delivery.md) opens after closure. Later edits to the board or workflow leave this result intact. **Settings → Turn off sprints** is available after the active sprint ends. Future plans, order and historical reports survive. Turn sprints back on to resume planning.
 
+### Cancel an accidental plan
+
+The owner can select an unstarted sprint and choose **Cancel sprint**. Review the selected sprint and number of open issues. **Keep sprint** dismisses the confirmation. Confirming cancellation removes the plan and appends its open issues to the backlog in their existing order. Estimates and board statuses stay intact. Completed issues stay on the board, outside the open backlog. Active and closed sprints cannot be cancelled. A planned sprint referenced by a previous closeout is protected to preserve its historical destination.
+
 ## When several people edit
 
 The planning API at `/api/projects/:id/planning` checks membership, project revision and each selected issue's write version. One stale issue rejects the entire bulk operation. Close a stale dialog and review the refreshed plan before applying a new change. If loading fails, use **Try again**. Losing edit access removes the planning controls. Losing membership removes the project.
 
+During **Saving plan** or **Refreshing plan**, drag handles keep keyboard focus and are temporarily disabled. Wait for the update to finish before reordering again. If another edit interrupts a move, check the refreshed order and retry. A failed save does not move the issue on the server. If the connection drops before confirmation, check the order before retrying. An owner can begin drafting a new sprint while a move saves. The move's reply leaves that draft open.
+
 The backlog and selected sprint each load at most 50 rows at a time. A drag places the issue relative to a neighboring issue's ID. The server usually updates just the moving issue's numeric rank, leaving gaps for future insertions. It can redistribute nearby ranks if the gap becomes too small. Planning updates preserve the separate content version used by reviews.
 
-See the [planning browser tests](../devlog/server/e2e/planning.spec.js) for the eight-issue commitment, keyboard and pointer movement, mobile pagination, stale edits and permission changes. Run `npx playwright test e2e/planning.spec.js` from `devlog/server` after building the client. Use an isolated test environment.
+See the [planning browser tests](../devlog/server/e2e/planning.spec.js) for the eight-issue commitment, keyboard and pointer movement, mobile pagination, stale edits and permission changes. Run `npx playwright test e2e/planning.spec.js` from `devlog/server` after building the client. Use an isolated test environment. To capture the duplicate-name carryover and cancellation confirmations, set `PLANNING_EVIDENCE` to an absolute directory outside the checkout.
 
 ## Browser evidence
 
 The [desktop backlog](planning/backlog.png), [mobile plan](planning/mobile.png) and [close dialog](planning/close.png) show a fictional checkout sprint. The [report](planning/report.png), [burnup](planning/burnup.png), [dark cumulative flow](planning/flow-dark.png) and [mobile report](planning/report-phone.png) show the separate two-sprint analytics fixture. Both end with six delivered and two carried over. [Release scope](planning/release.png) uses another Kanban project.
+
+See the [duplicate-name destination](planning/carryover.png) and [cancellation confirmation](planning/cancel.png). The owner must confirm cancellation. A plan that received carryover remains linked from the completed sprint.

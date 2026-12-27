@@ -4,6 +4,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, ChevronRight, Clock3 } from 'lucide-react';
 import { get, message } from '../utils/api';
 import { statuses } from '../utils/config';
+import { useDelayed } from '../hooks/data';
+import { sprintLabel } from '../utils/sprintLabel';
 import { issueLink } from '../utils/handoff';
 import { Failure, Skeleton } from './Kit';
 import './sprint-report.css';
@@ -71,7 +73,7 @@ function Velocity({ reports, active, choose, inspect }) {
       {reports.map((row) => (
         <button key={row.sprint} onClick={() =>
           row.sprint === active ? inspect('completed') : choose(row.sprint, true)}>
-          <span>{row.name}</span>
+          <span>{sprintLabel(row, reports)}</span>
           <span className="sr-meter"><i style={{ width: (row.points / max * 100) + '%' }} /></span>
           <span>{number.format(row.points)} pts · {row.completed} issues
             {!!row.unestimated && <small>{row.unestimated} without points</small>}
@@ -160,91 +162,112 @@ function Timing({ totals, inspect }) {
   );
 }
 
-function eventAt(row, sample) {
-  return sample ? row.history.findLast(e => e.revision <= sample.revision) : row;
-}
-function statusAt(row, sample) {
-  if (!sample) return row.category;
-  const entry = eventAt(row, sample);
-  return !entry || ['remove', 'delete'].includes(entry.kind) ? null : entry.category;
-}
-function includes(row, field, sample) {
-  if (sample) {
-    const status = statusAt(row, sample);
-    if (field === 'remaining') return status && status !== 'done';
-    if (field === 'scope') return !!status;
-    return status === (field === 'completed' ? 'done' : field);
-  }
-  if (field === 'scope') return row.inScope;
-  if (field === 'remaining') return row.inScope && !row.completed;
-  if (field === 'blockedMs') return row.blockedMs > 0;
-  if (field === 'leadMs' || field === 'cycleMs') return row.completed && row[field] != null;
-  if (field === 'throughput' || field === 'completedPoints') return row.completed;
-  return !!row[field];
+function reportQuery(project, sprint, params) {
+  return {
+    queryKey: ['issues', project, 'report', sprint, params],
+    queryFn: ({ signal }) => get('/projects/' + project + '/sprints/' + sprint + '/report', params, signal),
+    gcTime: 0,
+  };
 }
 
-function Issues({ project, rows, selection, clear, heading }) {
+function History({ project, sprint, revision, issue }) {
+  const [after, setAfter] = useState([0]);
+  const query = useQuery(reportQuery(project, sprint, { issue, revision, after: after.at(-1) }));
+  if (query.isError) return <Failure message={message(query.error)} retry={query.refetch} />;
+  if (query.isPending) return <p role="status">Loading history…</p>;
+  const { history, next } = query.data;
+  const start = 25 * (after.length - 1);
+  return (
+    <>
+      {history.map(event => (
+        <div key={event.revision} className="sr-event">
+          <time dateTime={event.at}>{stamp(event.at)} UTC</time>
+          <span>{actions[event.kind]} · {statuses[event.category]}</span>
+          <span>{event.points == null ? 'No points' : number.format(event.points) + ' pts'}
+            {event.hours != null && ' · ' + number.format(event.hours) + ' h'}</span>
+        </div>
+      ))}
+      {(start > 0 || next != null) && (
+        <div className="sr-page">
+          <button className="btn" disabled={!start} onClick={() => setAfter(after.slice(0, -1))}>Previous changes</button>
+          <span role="status">Changes {start + 1}–{start + history.length}</span>
+          <button className="btn" disabled={next == null} onClick={() => setAfter([...after, next])}>Next changes</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ReportIssue({ project, sprint, revision, row, selection }) {
+  const [open, expand] = useState(false);
   const { field, sample } = selection;
-  function pointsAt(row) {
-    const { points } = field === 'committed' ? row.history[0] : eventAt(row, sample);
-    return points == null ? 'No points' : number.format(points) + ' pts';
-  }
-  const [page, go] = useState(0);
-  const [q, search] = useState('');
-  const size = 20;
-  const list = rows.filter(row => includes(row, field, sample) &&
-    (row.issueId + ' ' + (row.title || '')).toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()));
-  const last = Math.max(0, Math.ceil(list.length / size) - 1);
-  const current = Math.min(page, last);
+  const values = sample ? row.sample : field === 'committed' ? row.original : row;
+  const removed = !sample && field !== 'committed' && !row.inScope;
+  return (
+    <li>
+      <div className="sr-entry">
+        {row.deleted ? <strong>{row.issueId} · Deleted issue</strong> : (
+          <Link to={issueLink({ project, _id: row.issue })}>
+            <span className="ticket">{row.issueId}</span> {row.title} <ArrowUpRight size={14} />
+          </Link>
+        )}
+        <span>{removed ? 'Removed' : statuses[values.category]}</span>
+        <span>{field.endsWith('Ms') ? duration(row[field]) :
+          values.points == null ? 'No points' : number.format(values.points) + ' pts'}</span>
+      </div>
+      <details onToggle={event => expand(event.currentTarget.open)}>
+        <summary>History</summary>
+        <p>Lead {duration(row.leadMs)} · Cycle {duration(row.cycleMs)} · Blocked {duration(row.blockedMs)}</p>
+        {open && <History key={revision} {...{ project, sprint, revision }} issue={row.issue} />}
+      </details>
+    </li>
+  );
+}
+
+function Issues({ data, selection, clear, heading }) {
+  const { field, sample } = selection;
+  const { project, projectRevision: revision } = data;
+  const sprint = data.sprint._id;
+  const [page, go] = useState(1);
+  const [term, search] = useState('');
+  const q = useDelayed(term.trim());
+  // The first scope page arrives with the report. Other selections and
+  // pages require the same revision, including chart drilldowns.
+  const initial = page === 1 && !sample && field === 'scope' && !q;
+  const query = useQuery({
+    ...reportQuery(project, sprint, { page, field, at: sample?.revision, revision, q }),
+    enabled: !initial && term.trim() === q,
+  });
+  const result = initial ? data : query.data;
+  const { rows, total, pageSize } = result || {};
+  const last = Math.ceil(total / pageSize);
+  const pending = term.trim() !== q || (!initial && query.isPending);
   return (
     <section className="sr-issues" aria-label="Underlying issues">
       <div className="sr-head">
-        <h2 ref={heading} tabIndex={-1}>{labels[field]} · {list.length} {list.length === 1 ? 'issue' : 'issues'}</h2>
+        <h2 ref={heading} tabIndex={-1}>{labels[field]}{total != null &&
+          ' · ' + total + (total === 1 ? ' issue' : ' issues')}</h2>
         <div>
           {field !== 'scope' || sample ? <button className="btn" onClick={clear}>Sprint scope</button> : null}
-          <input type="search" aria-label="Search report issues" placeholder="Find key or title" value={q}
-            onChange={e => { search(e.target.value); go(0); }} />
+          <input type="search" aria-label="Search report issues" placeholder="Find key or title" value={term} maxLength={80}
+            onChange={e => { search(e.target.value); go(1); }} />
         </div>
       </div>
       {sample && <p>{stamp(sample.at)} UTC · Revision {sample.revision}. Each row expands to its full sprint history.</p>}
       {field === 'committed' && <p>Categories and points at the start of the sprint.</p>}
       {['added', 'removed'].includes(field) && <p>Each issue appears once. Open its history to see repeated changes.</p>}
-      {!list.length ? <p>No issues match this selection.</p> : (
-        <ol>
-          {list.slice(size * current, size * (current + 1)).map(row => (
-            <li key={row.issue}>
-              <div className="sr-entry">
-                {row.deleted ? <strong>{row.issueId} · Deleted issue</strong> : (
-                  <Link to={issueLink({ project, _id: row.issue })}>
-                    <span className="ticket">{row.issueId}</span> {row.title} <ArrowUpRight size={14} />
-                  </Link>
-                )}
-                <span>{field === 'committed' ? statuses[row.history[0].category] :
-                  !sample && !row.inScope ? 'Removed' : statuses[statusAt(row, sample)]}</span>
-                <span>{field.endsWith('Ms') ? duration(row[field]) :
-                  pointsAt(row)}</span>
-              </div>
-              <details>
-                <summary>History</summary>
-                <p>Lead {duration(row.leadMs)} · Cycle {duration(row.cycleMs)} · Blocked {duration(row.blockedMs)}</p>
-                {row.history.map(event => (
-                  <div key={event.revision} className="sr-event">
-                    <time dateTime={event.at}>{stamp(event.at)} UTC</time>
-                    <span>{actions[event.kind]} · {statuses[event.category]}</span>
-                    <span>{event.points == null ? 'No points' : number.format(event.points) + ' pts'}
-                      {event.hours != null && ' · ' + number.format(event.hours) + ' h'}</span>
-                  </div>
-                ))}
-              </details>
-            </li>
-          ))}
-        </ol>
-      )}
-      {last > 0 && (
+      {pending ? <p role="status">Loading issues…</p> : !initial && query.isError ?
+        <Failure message={message(query.error)} retry={query.refetch} /> :
+        !total ? <p>No issues match this selection.</p> : (
+          <ol>
+            {rows.map(row => <ReportIssue key={row.issue} {...{ project, sprint, revision, row, selection }} />)}
+          </ol>
+        )}
+      {!pending && last > 1 && (
         <div className="sr-page">
-          <button className="btn" disabled={!current} onClick={() => go(current - 1)}>Previous</button>
-          <span>Page {current + 1} of {last + 1}</span>
-          <button className="btn" disabled={current === last} onClick={() => go(current + 1)}>Next</button>
+          <button className="btn" disabled={page <= 1} onClick={() => go(page - 1)}>Previous</button>
+          <span role="status">Page {page} of {last}</span>
+          <button className="btn" disabled={page >= last} onClick={() => go(page + 1)}>Next</button>
         </div>
       )}
     </section>
@@ -293,7 +316,7 @@ function ReportBody({ data, choose, delivered }) {
         <p>Chart dates are UTC. Earlier dates and imported history are unavailable. Links show current issue titles.
           Deleted issues retain only their keys and recorded measurements. Select a count or chart value to inspect its issues.</p>
       </details>
-      <Issues key={selection.field + '-' + selection.sample?.revision} project={data.project} rows={data.rows}
+      <Issues key={selection.field + '-' + selection.sample?.revision + '-' + data.projectRevision} data={data}
         selection={selection} heading={heading} clear={() => inspect('scope')} />
     </>
   );
@@ -307,7 +330,7 @@ export default function SprintReport({ project, user, sprints, sprintId }) {
   });
   const query = useQuery({
     queryKey: ['issues', project._id, 'report', current, user._id],
-    queryFn: ({ signal }) => get('/projects/' + project._id + '/sprints/' + current + '/report', {}, signal),
+    queryFn: ({ signal }) => get('/projects/' + project._id + '/sprints/' + current + '/report', { field: 'scope' }, signal),
     enabled: sprints.some(s => s._id === current),
     gcTime: 0,
     refetchOnMount: 'always',
@@ -320,7 +343,7 @@ export default function SprintReport({ project, user, sprints, sprintId }) {
         <h1>Sprint report</h1>
         <select aria-label="Report sprint" value={valid ? current : ''} onChange={e => choose(e.target.value)}>
           {!valid && <option disabled value="">Choose a sprint</option>}
-          {sprints.map(s => <option key={s._id} value={s._id}>{s.name} · {s.state}</option>)}
+          {sprints.map(s => <option key={s._id} value={s._id}>{sprintLabel(s, sprints)} · {s.state}</option>)}
         </select>
       </div>
       {!valid ? <p role="alert">This sprint is unavailable. Choose another sprint.</p>

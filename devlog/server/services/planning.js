@@ -120,11 +120,23 @@ async function plan(p, { items, change }, actor, session) {
 
 async function transition(p, sprint, input, actor, session) {
   const starting = input.action === 'start';
+  const cancel = input.action === 'cancel';
   const project = p._id;
-  if (sprint.state !== (starting ? 'planned' : 'active')) stale();
+  if (sprint.state !== (starting || cancel ? 'planned' : 'active')) stale();
   const cards = await Issue.find({ project, sprint: sprint._id })
     .select(fields).sort(rank).session(session).lean();
   const at = new Date();
+  if (cancel) {
+    // A closed sprint keeps a durable reference to its carryover destination.
+    if (await Sprint.exists({ project, destination: sprint._id }).session(session))
+      fail(409, 'This sprint is linked to a previous closeout. Keep it for the report.');
+    let last = await tail(project, null, session);
+    if (cards.length) await Issue.bulkWrite(cards.map(card =>
+      updateCard(card, { sprint: null, planOrder: last += 1024 })
+    ), { session });
+    await sprint.deleteOne({ session });
+    return;
+  }
   if (starting) {
     if (await Sprint.exists({ project, state: 'active' }).session(session))
       fail(409, 'Complete the active sprint first.');

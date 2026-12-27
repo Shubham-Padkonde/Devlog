@@ -4,6 +4,7 @@ const { z } = require('zod');
 const { projectFor, id, name, isViewer, fail, escape, search } = require('../services/access');
 const { findSprint, plan, transition, scope, rank, stale, tail } = require('../services/planning');
 const write = require('../services/write');
+const { sumHundredths, fromHundredths } = require('../services/estimates');
 const Sprint = require('../models/Sprint');
 const Fact = require('../models/SprintFact');
 const Issue = require('../models/Issue');
@@ -21,6 +22,7 @@ const form = z.discriminatedUnion('action', [
   action('create', metadata),
   action('edit', { sprint: id, ...metadata }),
   action('start', { sprint: id }),
+  action('cancel', { sprint: id }),
   action('close', { sprint: id, destination: id.nullable() }),
   action('plan', {
     items: z.array(z.strictObject({ id, expectedVersion: version })).min(1).max(50)
@@ -98,7 +100,7 @@ function read(path, handler) {
 const summary = {
   _id: '$sprint', total: { $sum: 1 },
   done: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$category', '$status'] }, 'done'] }, 1, 0] } },
-  points: { $sum: '$points' }, hours: { $sum: '$hours' },
+  points: sumHundredths('$points'), hours: sumHundredths('$hours'),
   unestimated: { $sum: { $cond: [{ $isNumber: '$points' }, 0, 1] } },
 };
 
@@ -114,7 +116,9 @@ read('/', async (p, query, session) => {
     { $match: { project, kind: 'finish' } },
     { $group: { ...summary, unassigned: { $sum: { $cond: ['$unassigned', 1, 0] } } } },
   ]).session(session) : [];
-  const totals = new Map([...live, ...closed].map(({ _id, ...values }) => [String(_id), values]));
+  const totals = new Map([...live, ...closed].map(({ _id, points, hours, ...values }) => [
+    String(_id), { ...values, points: fromHundredths(points), hours: fromHundredths(hours) },
+  ]));
   const order = { active: 0, planned: 1, closed: 2 };
   return {
     enabled: !!p.planning, backlogTotal: await Issue.countDocuments(scope(project, null)).session(session),

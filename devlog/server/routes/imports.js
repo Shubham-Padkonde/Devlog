@@ -27,7 +27,7 @@ module.exports = function imports(worker) {
     const prior = input.plan.projectKey && await Job.findOne(scope(req.user, input)).select('state').lean();
     const totals = count(input.plan.rows);
     const warning = !totals.ready || !input.plan.projectKey ? 'Map valid issues before confirming.'
-      : prior || !preview ? '' : await capacity(input.plan);
+      : prior ? '' : input.plan.workflowWarning || (preview ? await capacity(input.plan) : '');
     if (preview) return res.json({
       ...input.plan, token: await ticket(req.user, input.digest, prior, scope(req.user, input)), totals,
       canConfirm: !warning, warning, compareOnly: !!prior && ['completed', 'rolledBack'].includes(prior.state),

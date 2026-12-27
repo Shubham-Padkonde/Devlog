@@ -42,8 +42,10 @@ function PlanningRow({ issue, index, editable, locked, grouped, reorder, project
       <div ref={drag.innerRef} {...drag.draggableProps}
         className={'plan-row' + (state.isDragging ? ' moving' : '') + (selected ? ' picked' : '')}>
           {reorder && (
-            <span className="plan-grip" {...drag.dragHandleProps}
-              aria-label={'Reorder ' + issue.issueId} title="Press Space, use arrows, then Space to drop">
+            <span className="plan-grip" role="button" tabIndex={0} {...drag.dragHandleProps}
+              aria-disabled={locked} aria-label={'Reorder ' + issue.issueId}
+              onKeyDown={locked ? e => { if (e.key === ' ') e.preventDefault(); } : undefined}
+              title={locked ? 'Wait for the plan to refresh' : 'Press Space, use arrows, then Space to drop'}>
               <GripVertical size={17} />
             </span>
           )}
@@ -71,7 +73,7 @@ function PlanningRow({ issue, index, editable, locked, grouped, reorder, project
     );
   }
   if (grouped || !editable) return content();
-  return <Draggable draggableId={issue._id} index={index} isDragDisabled={!reorder}>{content}</Draggable>;
+  return <Draggable draggableId={issue._id} index={index} isDragDisabled={!reorder || locked}>{content}</Draggable>;
 }
 
 function PlanColumn({ id, name, page, turn, query, selected, choose, grouped, q, ...row }) {
@@ -129,7 +131,7 @@ function PlanColumn({ id, name, page, turn, query, selected, choose, grouped, q,
               </div>
             ))
           ) : (
-            <Droppable droppableId={id} isDropDisabled={!reorder}>
+            <Droppable droppableId={id} isDropDisabled={!reorder || locked}>
               {(drop, state) => (
                 <div ref={drop.innerRef} {...drop.droppableProps}
                   className={'plan-list' + (state.isDraggingOver ? ' over' : '')}>
@@ -156,7 +158,7 @@ function PlanColumn({ id, name, page, turn, query, selected, choose, grouped, q,
   );
 }
 
-export default function Planner({ url, project, revision, sprint, editable, open, busy, save }) {
+export default function Planner({ url, project, revision, sprint, editable, open, busy, updating, save }) {
   const [params, change] = useSearchParams();
   const [grouped, groupByEpic] = useState(false);
   const [search, type] = useState('');
@@ -185,21 +187,25 @@ export default function Planner({ url, project, revision, sprint, editable, open
     change(next, { replace: !id });
   }
   const filtered = grouped || !!search.trim() || !!q;
-  const locked = busy || q !== search.trim() || backlog.isPlaceholderData || !!(sprint && planned.isPlaceholderData);
+  const refreshing = updating || backlog.isFetching || backlog.isPlaceholderData ||
+    !!(sprint && (planned.isFetching || planned.isPlaceholderData));
+  const locked = busy || refreshing || q !== search.trim();
   const reorder = editable && !filtered;
   const lists = [{ id: 'backlog', name: 'Backlog', query: backlog }];
   if (sprint) lists.push({ id: sprintId, name: 'Sprint issues', query: planned });
 
-  async function move({ source, destination, draggableId }) {
-    if (!destination || !reorder || selected || locked) return;
-    if (dragRevision.current !== revision) return toast.error('The list changed. Review the new order and try again.');
+  async function move({ source, destination, draggableId, reason }) {
+    const interrupted = () => toast.error('The list changed. Review the new order and try again.');
+    if (reason === 'CANCEL') return;
+    if (dragRevision.current !== revision || !reorder || selected || locked) return interrupted();
+    if (!destination) return;
     const from = source.droppableId;
     const to = destination.droppableId;
     if (from === to && source.index === destination.index) return;
     const rows = (id) => lists.find((list) => list.id === id)?.query.data?.items;
     const issue = rows(from)?.[source.index];
     const target = rows(to)?.filter((i) => i._id !== draggableId);
-    if (issue?._id !== draggableId || !target) return;
+    if (issue?._id !== draggableId || !target) return interrupted();
     const change = { sprint: to === 'backlog' ? null : to };
     // Relative anchors refer to real neighbors, including a partial last page.
     const next = target[destination.index];
@@ -218,7 +224,7 @@ export default function Planner({ url, project, revision, sprint, editable, open
           <ListFilter size={16} />Group by epic
         </button>
         {editable && (
-          <small>{filtered ? 'Clear search and grouping to reorder.' :
+          <small role="status">{busy ? 'Saving plan…' : refreshing ? 'Refreshing plan…' : filtered ? 'Clear search and grouping to reorder.' :
             'Drag or use Space and arrow keys. Select estimates to plan an issue.'}</small>
         )}
       </div>
