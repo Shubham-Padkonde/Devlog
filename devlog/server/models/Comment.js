@@ -6,6 +6,8 @@ const schema = new mongoose.Schema({
   issue: { type: ObjectId, required: true },
   position: { type: Number, required: true, min: 0 },
   user: { type: ObjectId, ref: 'User', required: true },
+  imported: Boolean,
+  sourceAuthor: String,
   text: { type: String, required: true },
   // Preserve historical dates exactly, including absent dates.
   createdAt: Date,

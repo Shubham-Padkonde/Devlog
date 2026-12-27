@@ -48,7 +48,10 @@ test(
     assert.throws(() => schedule({ db, server, log, secret: 'short' }), /Invalid configuration/);
     const saved = once(events, 'saved');
     const stop = schedule({ db, server, secret, log, interval: 75 });
-    const counts = { users: 1, projects: 1, issues: 1, sequences: 1, receipts: 1, activities: 0, reviews: 0, comments: 0, savedviews: 0 };
+    const counts = {
+      users: 1, projects: 1, issues: 1, sequences: 1, receipts: 1, activities: 0, reviews: 0,
+      comments: 0, savedviews: 0, importjobs: 0, importrows: 0,
+    };
     assert.deepEqual((await saved)[0], counts);
     const daily = await backups.findOne({ _id: new Date().toISOString().slice(0, 10) });
     assert(!JSON.stringify(daily).includes('fictional_hash'));
@@ -140,7 +143,9 @@ test('legacy archives export and recover without invented history, incomplete sn
   await store.insertOne({ _id: '2026-01-04', archive, createdAt, counts });
   const restored = client.db('devlog_restore_legacy');
   assert.equal(await readDaily(db, secret, '2026-01-04'), archive);
-  assert.deepEqual(await restore(restored, archive, secret), { ...counts, activities: 0, reviews: 0, comments: 0, savedviews: 0 });
+  assert.deepEqual(await restore(restored, archive, secret), {
+    ...counts, activities: 0, reviews: 0, comments: 0, savedviews: 0, importjobs: 0, importrows: 0,
+  });
   assert.equal((await restored.collection('projects').findOne()).historyStartedAt, undefined);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'devlog-recovery-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -290,7 +295,7 @@ test('v2 handoff snapshots keep embedded comments and open reviews without fabri
   const counts = await restore(null, archiveOf(rows, secret, 2), secret, { dryRun: true });
   assert.deepEqual(counts, {
     users: 4, projects: 1, issues: 1, sequences: 1, receipts: 0, activities: 1, reviews: 1,
-    comments: 0, savedviews: 0,
+    comments: 0, savedviews: 0, importjobs: 0, importrows: 0,
   });
 });
 
@@ -342,9 +347,9 @@ test('v3 restores workflow, graph, discussion, roles, saved views and indexes wh
   const target = client.db('devlog_restore_practice');
   const rows = workspace();
   for (const [name, docs] of Object.entries(rows)) if (docs.length) await db.collection(name).insertMany(docs);
-  const now = new Date();
-  const counts = await snapshot(db, secret, now);
-  const archive = await readDaily(db, secret, now.toISOString().slice(0, 10));
+  const counts = Object.fromEntries(Object.entries(rows).map(([name, docs]) => [name, docs.length]));
+  Object.assign(counts, { importjobs: 0, importrows: 0 });
+  const archive = archiveOf(rows, secret, 3);
   assert.deepEqual(await restore(null, archive, secret, { dryRun: true }), counts);
   assert.deepEqual(await target.listCollections().toArray(), []);
   assert.deepEqual(await restore(target, archive, secret), counts);
@@ -368,4 +373,116 @@ test('v3 restores workflow, graph, discussion, roles, saved views and indexes wh
   assert.ok((await indexes('savedviews')).some((i) => i.unique && i.key.project && i.key.owner && i.key.name));
   assert.ok((await indexes('issues')).some((i) => i.key.project && i.key.blockedBy));
   assert.ok((await indexes('projects')).some((i) => i.key['invitations.recipient']));
+});
+
+function transferWorkspace() {
+  const rows = workspace();
+  const owner = rows.users[0]._id;
+  const source = rows.projects[0];
+  const site = 'practice.example.test';
+  rows.activities[0].previousCategory = 'review';
+  rows.importjobs = [];
+  rows.importrows = [];
+  function job(projectKey, state, processed, project = new ObjectId()) {
+    const record = {
+      _id: new ObjectId(), owner, site, projectKey, state, project, active: true,
+      total: 2, processed, name: projectKey, digest: 'fixture', totals: { ready: state === 'completed' ? 0 : 2 },
+      mapping: { workflow: source.workflow, labels: [] },
+    };
+    rows.importjobs.push(record);
+    return record;
+  }
+  function row(job, number, extra = {}) {
+    const key = job.projectKey + '-' + number;
+    const record = {
+      _id: new ObjectId(), job: job._id, project: job.project, projectKey: job.projectKey,
+      site, number, key, sourceId: 'key:' + key, hash: 'fixture', issue: new ObjectId(), outcome: 'ready',
+      ...extra,
+    };
+    rows.importrows.push(record);
+    return record;
+  }
+  const ready = { title: 'Retry', status: 'backlog', category: 'backlog', reporter: 'me',
+    assignee: 'unmapped', labels: [], parent: '', blockedBy: [], comments: [] };
+  const queued = job('NEW', 'queued', 0);
+  row(queued, 1, { data: ready });
+  row(queued, 2, { data: { ...ready, parent: 'NEW-1' } });
+  const processing = job('WIP', 'processing', 1);
+  const first = row(processing, 1);
+  const second = row(processing, 2, { data: ready });
+  first.prepared = { card: {
+    _id: first.issue, project: first.project, reporter: owner, originalKey: first.key,
+    title: 'Fix', status: 'backlog', category: 'backlog', blockedBy: [second.issue], commentCount: 0,
+  }, comments: [] };
+  const published = job('DONE', 'completed', 2, source._id);
+  const item = rows.issues[0];
+  item.originalKey = row(published, 1, { issue: item._id, issueId: item.issueId, outcome: 'imported' }).key;
+  row(published, 2, { issueId: 'DL-004', outcome: 'deleted' });
+  rows.sequences[0].counter = 4;
+  return rows;
+}
+
+test('v4 validates reservations, mixed staged links and published identities before touching the target', async () => {
+  const secret = randomBytes(32).toString('hex');
+  const target = { databaseName: 'devlog_restore_invalid', listCollections: () => assert.fail('touched destination') };
+  const invalid = {
+    'missing source row': (r) => r.importrows.pop(),
+    'orphaned row': (r) => { r.importrows[0].job = new ObjectId(); },
+    'wrong destination': (r) => { r.importrows[1].project = r.projects[1]._id; },
+    'wrong site': (r) => { r.importrows[1].site = 'other.example.test'; },
+    'duplicate source': (r) => { r.importrows[1].sourceId = r.importrows[0].sourceId; },
+    'staged link outside job': (r) => { r.importrows[1].data.parent = 'DONE-1'; },
+    'prepared cycle': (r) => { r.importrows[3].data = { ...r.importrows[3].data, blockedBy: ['WIP-1'] }; },
+    'lost staged comment': (r) => { r.importrows[2].prepared.card.commentCount = 1; },
+    'wrong publication counter': (r) => { r.importjobs[0].totals.ready = 1; },
+    'incorrect mapping': (r) => { r.importrows[0].data.category = 'done'; },
+    'unapproved owner': (r) => { r.importjobs[2].owner = r.users[1]._id; },
+    'repointed identity': (r) => { r.importrows[4].issue = r.issues[2]._id; },
+    'live tombstone': (r) => { r.importrows[5].issue = r.issues[1]._id; },
+    'temporary content after publication': (r) => { r.importrows[4].data = r.importrows[0].data; },
+    'invalid reporting history': (r) => { r.activities[0].previousCategory = 'unexpected'; },
+  };
+  for (const [reason, alter] of Object.entries(invalid)) {
+    const rows = transferWorkspace();
+    alter(rows);
+    await assert.rejects(restore(target, archiveOf(rows, secret, 4), secret), /relationships/, reason);
+  }
+  const incomplete = archiveOf(workspace(), secret, 4);
+  await assert.rejects(restore(target, incomplete, secret), /Incomplete/);
+});
+
+test('v4 pauses queued and processing imports, keeps progress and restores the published ledger', async (t) => {
+  const repl = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: '8.0.12' } });
+  const client = new MongoClient(repl.getUri());
+  t.after(async () => {
+    await client.close();
+    await repl.stop();
+  });
+  const secret = randomBytes(32).toString('hex');
+  const rows = transferWorkspace();
+  const db = client.db('practice');
+  for (const [name, docs] of Object.entries(rows)) if (docs.length) await db.collection(name).insertMany(docs);
+  const now = new Date();
+  const counts = await snapshot(db, secret, now);
+  const archive = await readDaily(db, secret, now.toISOString().slice(0, 10));
+  const target = client.db('devlog_restore_transfer');
+  assert.equal(counts.importjobs, 3);
+  assert.equal(counts.importrows, 6);
+  assert.deepEqual(await restore(null, archive, secret, { dryRun: true }), counts);
+  assert.deepEqual(await restore(target, archive, secret), counts);
+  for (const job of rows.importjobs) {
+    const id = { _id: job._id };
+    assert.deepEqual(await db.collection('importjobs').findOne(id), job);
+    const restored = await target.collection('importjobs').findOne(id);
+    assert.deepEqual(restored, { ...job, state: job.state === 'completed' ? 'completed' : 'paused' });
+    const exists = await target.collection('projects').countDocuments({ _id: job.project });
+    assert.equal(exists, job.state === 'completed' ? 1 : 0);
+  }
+  for (const row of rows.importrows) {
+    assert.deepEqual(await target.collection('importrows').findOne({ _id: row._id }), row);
+  }
+  const movement = await target.collection('activities').findOne({ kind: 'issue.moved' });
+  assert.equal(movement.previousCategory, 'review');
+  const indexes = await target.collection('importrows').indexes();
+  assert.ok(indexes.some((i) => i.unique && i.key.project && i.key.site && i.key.projectKey && i.key.sourceId));
 });

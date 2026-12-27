@@ -133,12 +133,22 @@ test(
     }));
     await db.collection('issues').insertMany(issues);
     await db.collection('sequences').updateOne({ _id: 'DL' }, { $set: { counter: 875 + issues.length } });
+    // This fixture predates movement categories. The API move below also
+    // creates a current event with the reporting category it moved from.
+    await db.collection('activities').insertOne({
+      project: project._id, issue: issues[0]._id, actor: owner._id, revision: 1, sequence: 0,
+      kind: 'issue.moved', status: 'backlog', at: new Date(),
+    });
     const { path: projectPath, card, blocker, lane, invite, shared, key, message, detail } =
       await teamwork(project, issues, credentials, reviewerLogin, reviewer, guest);
     // All writers are stopped throughout the dump and restore.
     const counts = async () => Promise.all(models.map((model) => model.countDocuments()));
     const expected = await counts();
-    assert.ok(expected.every((n) => n > 0));
+    // This board predates imports. Restoring it also recreates empty ledger indexes.
+    const ledger = ['importjobs', 'importrows'];
+    for (const [i, model] of models.entries()) {
+      assert.equal(expected[i] === 0, ledger.includes(model.collection.collectionName));
+    }
     service = await start({
       redisUrl: process.env.TEST_REDIS_URL,
       uri,
@@ -171,6 +181,8 @@ test(
     await mongoose.connect(restoredUri);
     assert.deepEqual(await counts(), expected);
     const restored = mongoose.connection.db;
+    assert((await restored.collection('importjobs').indexes()).some((i) => i.unique && i.key.project));
+    assert((await restored.collection('importrows').indexes()).some((i) => i.unique && i.key.job && i.key.number));
     assert((await restored.collection('reviews').indexes()).some((i) =>
       i.unique && i.key.issue && i.key.reviewer && i.partialFilterExpression.status === 'open'));
     assert((await restored.collection('comments').indexes()).some((i) => i.unique && i.key.issue && i.key.position));
@@ -180,6 +192,10 @@ test(
     const round = detail.reviews.find((row) => row.status === 'open');
     const event = await restored.collection('activities').findOne({ review: new mongoose.Types.ObjectId(round._id) });
     assert(event.issue.equals(issues[0]._id) && event.project.equals(project._id));
+    const moves = await restored.collection('activities').find({ kind: 'issue.moved' }).sort({ revision: 1 }).toArray();
+    assert.deepEqual(moves.map((move) => [move.previousCategory, move.category]), [
+      [undefined, undefined], ['backlog', 'review'],
+    ]);
     assert.equal((await restored.collection('issues').findOne({ _id: issues.at(-1)._id })).description,
       issues.at(-1).description);
 

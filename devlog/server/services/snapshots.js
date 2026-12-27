@@ -149,12 +149,15 @@ function schedule({ db, secret, server, log, interval = 60000, clock = () => new
       if (res.statusCode < 300) dirty = true;
     });
   }
+  const changed = () => { dirty = true; };
+  server.on('importCommitted', changed);
   server.on('request', observe);
   const timer = setInterval(run, interval);
   timer.unref();
   run(); // Catch up on cold starts, including after a missed UTC midnight.
   return async () => {
     clearInterval(timer);
+    server.off('importCommitted', changed);
     server.off('request', observe);
     await active;
     if (dirty) await run();

@@ -9,7 +9,7 @@ const bodySchema = z.strictObject({
   mentions: z.array(id).max(10).default([]),
 });
 const scope = (issue) => ({ project: issue.project, issue: issue._id });
-const fields = '_id user text createdAt updatedAt mentions';
+const fields = '_id user text createdAt updatedAt mentions imported sourceAuthor';
 
 // Move one thread atomically. A competing append must retry against the new
 // count. Storage changes alone do not change the issue version or timestamps.

@@ -5,6 +5,8 @@ const { Receipt } = require('./db');
 const Activity = require('../models/Activity');
 const Review = require('../models/Review');
 const Comment = require('../models/Comment');
+const ImportJob = require('../models/ImportJob');
+const ImportRow = require('../models/ImportRow');
 const SavedView = require('../models/SavedView');
 const Project = require('../models/Project');
 const { fail } = require('./access');
@@ -18,7 +20,12 @@ async function history({ project, events = [], deletedProject, deletedIssue }, a
     await Activity.deleteMany(filter, { session });
     await Review.deleteMany(filter, { session });
     await Comment.deleteMany(filter, { session });
+    if (deletedIssue) {
+      await ImportRow.updateOne(filter, { $set: { outcome: 'deleted' } }, { session });
+    }
     if (deletedProject) {
+      await ImportRow.deleteMany(filter, { session });
+      await ImportJob.deleteMany(filter, { session });
       await SavedView.deleteMany(filter, { session });
       return;
     }

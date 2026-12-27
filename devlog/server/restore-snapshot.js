@@ -18,6 +18,11 @@ async function restore(target, archive, secret, { dryRun = false } = {}) {
       if (invitation.expiresAt > now) invitation.expiresAt = now;
     }
   }
+  // Restoring a checkpoint must never publish pending work. Preserve staged
+  // rows and progress for an explicit resume after the operator reconciles.
+  for (const job of records.importjobs) {
+    if (job.state === 'queued' || job.state === 'processing') job.state = 'paused';
+  }
   await createCollections(target);
   return target.client.withSession((session) =>
     session.withTransaction(

@@ -9,7 +9,7 @@ const { initSocket } = require('./socket/socket');
 const { verify } = require('./middleware/verifyToken');
 const auth = require('./routes/auth');
 
-async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clientDir = 'dist', backupRouter } = {}) {
+async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clientDir = 'dist', backupRouter, processImports = true } = {}) {
   const { origin, hops, production } = require('./services/config').configuration({
     ...process.env,
     REDIS_URL: redisUrl,
@@ -79,6 +79,9 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
   mountFixtures?.(app);
   app.use('/api/auth', auth.router);
   app.use('/api', verify);
+  const imports = require('./services/importWorker').worker(server, io, processImports);
+  app.use('/api/imports', rt.limit('imports', 240), require('./routes/imports')(imports));
+  app.get('/api/projects/:id/export', rt.limit('exports', 10), require('./routes/export'));
   app.use('/api', require('./routes/discovery'));
   app.get('/api/dashboard', require('./routes/dashboard'));
   const { today, seen, handoff } = require('./routes/today');
@@ -105,6 +108,7 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
     app,
     server,
     close: async () => {
+      await imports.close();
       await io.close();
       await rt.close();
     },

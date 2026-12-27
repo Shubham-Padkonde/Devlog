@@ -4,8 +4,10 @@ const { categories, columns, statusKey } = require('./workflow');
 const { filters } = require('./issueList');
 const legacy = ['users', 'projects', 'issues', 'sequences', 'receipts'];
 const handoff = [...legacy, 'activities', 'reviews'];
-const names = [...handoff, 'comments', 'savedviews'];
-const format = 3;
+const teamwork = [...handoff, 'comments', 'savedviews'];
+const names = [...teamwork, 'importjobs', 'importrows'];
+const format = 4;
+const manifests = new Map([[2, handoff], [3, teamwork], [format, names]]);
 
 function countsOf(records) {
   return Object.fromEntries(names.map((name) => [name, records[name].length]));
@@ -16,11 +18,11 @@ function countsOf(records) {
 function unpack(bytes) {
   const data = BSON.deserialize(bytes, { promoteBuffers: true });
   const old = !Object.hasOwn(data, 'format') && !Object.hasOwn(data, 'records');
-  if (!old && (![2, format].includes(data.format) || Object.hasOwn(data, 'collections'))) {
+  if (!old && (!manifests.has(data.format) || Object.hasOwn(data, 'collections'))) {
     throw Error('Unsupported snapshot payload');
   }
   const records = old ? data.collections : data.records;
-  const expected = old ? legacy : data.format === 2 ? handoff : names;
+  const expected = old ? legacy : manifests.get(data.format);
   if (typeof data.source !== 'string' || !data.source || !(data.createdAt instanceof Date) ||
       Object.keys(records || {}).length !== expected.length ||
       expected.some((name) => !Array.isArray(records[name]) ||
@@ -77,6 +79,111 @@ function checkStatus(project, { status, category }, historical = false) {
     (!categories.includes(status) || status === (category ?? status)));
 }
 
+function checkWorkflow(lanes) {
+  requireLink(Array.isArray(lanes) && lanes.length > 0 && lanes.length <= 12 &&
+    unique(lanes.map((lane) => lane.id)));
+  for (const lane of lanes) {
+    requireLink(statusKey.safeParse(lane.id).success && categories.includes(lane.category) &&
+      (!categories.includes(lane.id) || lane.id === lane.category));
+  }
+}
+
+// A queued job has a reserved project ID but no visible board. Its normalized
+// rows use source keys until prepared, then issue IDs. Validate both against
+// the same reservation, including edges crossing the last batch boundary.
+function checkStaging(job, rows) {
+  requireLink(rows.length > 0 && Number(job.totals?.ready) === rows.length);
+  const keys = new Map(rows.map((row) => [row.key, row.issue]));
+  const graph = new Map();
+  function resolve(key) {
+    requireLink(keys.has(key));
+    return keys.get(key);
+  }
+  for (const row of rows) {
+    const prepared = Number(row.number) <= Number(job.processed);
+    requireLink(prepared ? row.prepared?.card && !row.data : row.data && !row.prepared);
+    const card = prepared ? row.prepared.card : row.data;
+    requireLink(card.status && card.category && Array.isArray(card.blockedBy));
+    checkStatus(job.mapping, card);
+    if (prepared) {
+      requireLink(same(card._id, row.issue) && same(card.project, job.project) &&
+        card.originalKey === row.key && same(card.reporter, job.owner) &&
+        Array.isArray(row.prepared.comments) && row.prepared.comments.length === Number(card.commentCount) &&
+        !card.comments?.length &&
+        (!card.assignee || same(card.assignee, job.owner)));
+    } else {
+      requireLink(Array.isArray(card.comments) && ['me', 'unmapped'].includes(card.reporter) &&
+        ['me', 'unmapped'].includes(card.assignee));
+    }
+    graph.set(String(row.issue), {
+      project: job.project,
+      parent: !card.parent ? null : prepared ? card.parent : resolve(card.parent),
+      blockedBy: prepared ? card.blockedBy : card.blockedBy.map(resolve),
+    });
+  }
+  checkGraph(graph, (card) => card.parent ? [card.parent] : []);
+  checkGraph(graph, (card) => card.blockedBy || []);
+}
+
+function checkImports({ importjobs, importrows }, account, projects, issues) {
+  const grouped = new Map(importjobs.map((job) => [String(job._id), []]));
+  requireLink(grouped.size === importjobs.length && unique(importjobs.map((job) => job.project)));
+  const reservations = new Set();
+  const assigned = new Set();
+  for (const row of importrows) {
+    const rows = grouped.get(String(row.job));
+    requireLink(rows);
+    rows.push(row);
+  }
+  for (const job of importjobs) {
+    const rows = grouped.get(String(job._id));
+    const project = projects.get(String(job.project));
+    const published = ['completed', 'rolledBack'].includes(job.state);
+    requireLink(account(job.owner) && job.project && job.site && job.projectKey);
+    if (job.state === 'cancelled') {
+      requireLink(!job.active && !project && !rows.length && !job.mapping);
+      continue;
+    }
+    const reservation = JSON.stringify([String(job.owner), job.site, job.projectKey]);
+    requireLink(job.active && !reservations.has(reservation));
+    reservations.add(reservation);
+    requireLink(published ? project && !project.sample && same(project.createdBy, job.owner) :
+      !project && ['queued', 'processing', 'paused', 'failed'].includes(job.state));
+    const processed = Number(job.processed);
+    requireLink(rows.length > 0 && rows.length === Number(job.total) && unique(rows.map((row) => row.number)) &&
+      Number.isInteger(processed) && processed >= 0 && processed <= rows.length && (!published || processed === rows.length));
+    checkWorkflow(job.mapping?.workflow);
+    const originals = [];
+    for (const row of rows) {
+      const n = Number(row.number);
+      requireLink(same(job.project, row.project) && job.site === row.site && job.projectKey === row.projectKey &&
+        Number.isInteger(n) && n > 0 && n <= rows.length);
+      if (['rejected', 'excluded'].includes(row.outcome)) {
+        requireLink(!row.issue && !row.issueId && !row.sourceId && !row.data && !row.prepared);
+        continue;
+      }
+      const id = String(row.issue);
+      requireLink(row.issue && row.key?.startsWith(job.projectKey + '-') && row.hash && !assigned.has(id) &&
+        (row.sourceId === 'key:' + row.key || /^id:[a-zA-Z0-9_.-]{1,64}$/.test(row.sourceId)));
+      assigned.add(id);
+      originals.push(row);
+      const issue = issues.get(id);
+      if (published) {
+        requireLink(!row.data && !row.prepared && row.issueId);
+        if (['removed', 'deleted'].includes(row.outcome)) {
+          // A tombstone retains the original mapping and prevents recreation.
+          requireLink(!issue);
+        } else {
+          requireLink(['imported', 'preserved'].includes(row.outcome) && issue &&
+            same(issue.project, row.project) && issue.issueId === row.issueId && issue.originalKey === row.key);
+        }
+      } else requireLink(row.outcome === 'ready' && !issue && !row.issueId);
+    }
+    requireLink(unique(originals.map((row) => row.key)) && unique(originals.map((row) => row.sourceId)));
+    if (!published) checkStaging(job, originals);
+  }
+}
+
 // Validate before creating the destination. Former members can be authors, but
 // only current members can be assigned work or hold an outstanding review.
 function checkLinks(rows) {
@@ -102,14 +209,7 @@ function checkLinks(rows) {
       (project.invitations || []).every((invite) => account(invite.recipient) &&
         invite.expiresAt instanceof Date && Number.isFinite(+invite.expiresAt) &&
         !member(project, invite.recipient) && ['viewer', 'member'].includes(invite.role)));
-    if (project.workflow != null) {
-      requireLink(Array.isArray(project.workflow) && project.workflow.length > 0 &&
-        unique(project.workflow.map((lane) => lane.id)));
-      for (const lane of project.workflow) {
-        requireLink(statusKey.safeParse(lane.id).success && categories.includes(lane.category) &&
-          (!categories.includes(lane.id) || lane.id === lane.category));
-      }
-    }
+    if (project.workflow != null) checkWorkflow(project.workflow);
     for (const [viewer, position] of Object.entries(project.seenBy || {})) {
       // Deleting an issue can erase the original event without invalidating this cursor.
       requireLink(member(project, viewer) && Number(position.revision) <= Number(project.revision) &&
@@ -118,6 +218,7 @@ function checkLinks(rows) {
   }
   checkGraph(issues, (issue) => issue.parent == null ? [] : [issue.parent]);
   checkGraph(issues, (issue) => issue.blockedBy ?? []);
+  checkImports(rows, account, projects, issues);
   const comments = byId(rows.comments);
   requireLink(comments.size === rows.comments.length);
   const threads = new Map();
@@ -197,6 +298,9 @@ function checkLinks(rows) {
       (!event.review || (review && same(review.issue, event.issue))) &&
       (!event.comment || (issue && comment && same(comment.issue, issue._id) && same(comment.user, event.actor))));
     checkStatus(project, event, true);
+    if (event.previousCategory != null) {
+      requireLink(event.kind === 'issue.moved' && categories.includes(event.previousCategory));
+    }
   }
   // Receipts may refer to deleted resources, so retries can still be recognized.
 }
