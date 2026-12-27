@@ -4,6 +4,7 @@ const Project = require('../models/Project');
 const Activity = require('../models/Activity');
 const Issue = require('../models/Issue');
 const Review = require('../models/Review');
+const Sprint = require('../models/Sprint');
 const { projectFor, id, fail } = require('../services/access');
 const { continuation, token } = require('../services/continuation');
 
@@ -41,17 +42,42 @@ const source = [
   { $unwind: { path: '$issue', preserveNullAndEmptyArrays: true } },
 ];
 
-// Reviews sort before assignments. Start with the two indexed, viewer-scoped
-// sets and remove duplicates on MongoDB, without shipping every ID to Node.
-async function waitingPage(user, revisions, cursor, session) {
-  const projects = Object.keys(revisions).sort().map((id) => new mongoose.Types.ObjectId(id));
-  const scope = projects.map((p) => [p, revisions[p]]);
-  const window = continuation(['waiting', user, scope], cursor);
+// Keep deadlines on the same UTC calendar as the planning and reminder views.
+// A cursor obtained yesterday, for another filter or for another viewer cannot
+// be reused to skip a newly urgent item.
+async function waitingPage(user, revisions, { cursor, focus, project }, session) {
+  const projects = Object.keys(revisions).sort().filter(p => !project || project === p)
+    .map(id => new mongoose.Types.ObjectId(id));
+  const scope = projects.map(p => [p, revisions[p]]);
+  const now = Date.now();
+  const days = Array.from({ length: 7 }, (_, n) => new Date(now + n * 86400000).toISOString().slice(0, 10));
+  const window = continuation(['waiting', user, scope, project, focus, days[0]], cursor);
   if (!projects.length) return { waiting: [] };
+  const active = await Sprint.find({ project: { $in: projects }, state: 'active' })
+    .select('project name endDate').session(session).lean();
+  const byProject = new Map(active.map(s => [String(s.project), s]));
+  const sprintIds = active.map(s => s._id);
+  const overdue = { due: { $gt: '', $lt: days[0] } };
+  const upcoming = { due: { $in: days } };
+  const blocked = { blockedSince: { $ne: null } };
+  const filters = {
+    overdue, upcoming, blocked, sprint: { sprint: { $in: sprintIds } },
+    attention: { $or: [overdue, upcoming, blocked] },
+  };
+  const assignment = { project: { $in: projects }, assignee: user, ...unfinished, ...filters[focus] };
+  const assignedOnly = !['all', 'attention', 'reviews'].includes(focus);
   const reviewMatch = { reviewer: user, status: 'open' };
-  const fields = { ...summary, assignee: 1, updatedAt: 1, blockedBy: 1 };
+  const fields = { ...summary, assignee: 1, updatedAt: 1, blockedBy: 1, blockedSince: 1, due: 1, sprint: 1 };
   const count = [{ $count: 'value' }];
-  function sorted(rank) {
+  // An issue can be both assigned and awaiting review. Only its review
+  // position counts, even when a page straddles two different priorities.
+  const priority = { $switch: { branches: [
+    { case: { $and: [{ $gt: ['$due', ''] }, { $lt: ['$due', days[0]] }] }, then: 1 },
+    { case: '$blockedSince', then: 2 },
+    { case: { $in: ['$due', days] }, then: { $add: [3, { $indexOfArray: [days, '$due'] }] } },
+    { case: { $in: ['$sprint', sprintIds] }, then: 10 },
+  ], default: 11 } };
+  function sorted() {
     return [
       { $lookup: {
         from: 'activities', localField: 'issue._id', foreignField: 'issue', as: 'latest',
@@ -63,23 +89,23 @@ async function waitingPage(user, revisions, cursor, session) {
       } },
       { $set: { latest: { $first: '$latest' } } },
       { $project: {
-        rank: { $literal: rank }, at: { $ifNull: ['$latest.at', '$issue.updatedAt', new Date(0)] },
+        rank: 1, at: { $ifNull: ['$latest.at', '$issue.updatedAt', new Date(0)] },
         key: '$issue.issueId', item: { issue: '$issue', latest: '$latest', review: '$review' },
       } },
       ...window.stages,
     ];
   }
-  const assignment = { project: { $in: projects }, assignee: user, ...unfinished };
-  const pastReviews = window.after?.rank === 1;
+  const pastReviews = window.after?.rank > 0;
   const [reviews] = await Review.aggregate([
     { $match: { ...reviewMatch, project: { $in: projects } } },
-    ...(pastReviews ? [] : [
+    ...(pastReviews && !assignedOnly ? [] : [
       { $set: { review: '$$ROOT' } },
       { $lookup: {
         from: 'issues', localField: 'issue', foreignField: '_id', as: 'issue',
         let: { project: '$project' },
         pipeline: [
           { $match: { $expr: { $eq: ['$project', '$$project'] } } },
+          ...(assignedOnly ? [{ $match: assignment }] : []),
           { $project: fields },
         ],
       } },
@@ -91,14 +117,16 @@ async function waitingPage(user, revisions, cursor, session) {
         // Each reviewer can have only one open round per issue. Count the
         // overlap on the already joined issues, before applying the cursor.
         overlap: [{ $replaceWith: '$issue' }, { $match: assignment }, ...count],
-        rows: sorted(0),
+        rows: [{ $set: { rank: 0 } }, ...sorted()],
       }),
     } },
   ]).session(session);
   const reviewTotal = reviews.count[0]?.value || 0;
   const first = reviews.rows || [];
   let assigned;
-  if (first.length > window.size) {
+  if (focus === 'reviews') {
+    assigned = { total: 0, rows: [] };
+  } else if (first.length > window.size) {
     // The next row is also a review. Counting assignments directly avoids
     // looking up a review for every assigned issue just to compute the total.
     const total = await Issue.countDocuments(assignment).session(session);
@@ -115,21 +143,36 @@ async function waitingPage(user, revisions, cursor, session) {
         { $match: { 'pending.0': { $exists: false } } },
         { $unset: 'pending' },
       ] : []),
-      { $facet: { count, rows: [{ $project: { issue: '$$ROOT' } }, ...sorted(1)] } },
+      { $facet: { count, rows: [
+        { $project: { issue: '$$ROOT', rank: priority } },
+        // Only join activity for buckets that can reach the first page.
+        // Include every tie, since the activity decides order within a bucket.
+        ...(pastReviews ? [{ $match: { rank: { $gte: window.after.rank } } }] : [
+          { $setWindowFields: { sortBy: { rank: 1 }, output: { position: { $rank: {} } } } },
+          { $match: { position: { $lte: window.size + 1 } } },
+        ]),
+        ...sorted(),
+      ] } },
     ]).session(session);
     assigned = { total: result.count[0]?.value || 0, rows: result.rows };
   }
   const { items, next } = window.page(first.concat(assigned.rows));
   const blockers = await blockersFor(items.map((item) => item.issue), session);
   const waiting = items.map(({ issue: card, ...item }) => {
-    const { assignee, blockedBy, ...issue } = card;
+    const { assignee, blockedBy, blockedSince, sprint, ...issue } = card;
+    const plan = byProject.get(String(issue.project));
+    if (sprint?.equals(plan?._id)) issue.activeSprint = plan;
     return { ...item, issue, blockers: blockers(card), assigned: !complete(issue) && user.equals(assignee) };
   });
-  return { waiting, waitingNext: next, waitingTotal: reviewTotal + assigned.total };
+  return { day: days[0], waiting, waitingNext: next, waitingTotal: reviewTotal + assigned.total };
 }
 
 async function today(req, res) {
-  const { cursor } = z.strictObject({ cursor: token }).parse(req.query);
+  const { cursor, focus, project, recent } = z.strictObject({
+    cursor: token, project: id.optional(),
+    focus: z.enum(['all', 'attention', 'assigned', 'reviews', 'overdue', 'upcoming', 'blocked', 'sprint']).default('all'),
+    recent: z.string().max(149).transform(value => value.split(',')).pipe(z.array(id).max(6)).optional(),
+  }).parse(req.query);
   const user = req.user._id;
   const result = await snapshot(async (session) => {
     // Each project's oldest unread page is bounded independently. One busy
@@ -156,12 +199,20 @@ async function today(req, res) {
       { $project: { revision: 1, historyStartedAt: 1, events: 1 } },
     ]).session(session);
     const revisions = Object.fromEntries(pages.map((p) => [p._id, p.revision]));
-    const waiting = await waitingPage(user, revisions, cursor, session);
+    const waiting = await waitingPage(user, revisions, { cursor, focus, project }, session);
     if (cursor) return { revisions, ...waiting };
     const updates = pages.filter((page) => page.events.length).map(({ _id, historyStartedAt, events }) => ({
       project: _id, historyStartedAt, events: events.slice(0, pageSize), more: events.length > pageSize,
     }));
-    return { revisions, ...waiting, updates };
+    const initial = { revisions, ...waiting, updates };
+    if (recent) {
+      // The browser supplies opaque identifiers, never permission to view them.
+      const ids = [...new Set(recent)];
+      const rows = await Issue.find({ _id: { $in: ids }, project: { $in: pages.map(p => p._id) } })
+        .select(summary).lean().session(session);
+      initial.recent = ids.map(id => rows.find(row => row._id.equals(id))).filter(Boolean);
+    }
+    return initial;
   });
   res.json(result);
 }

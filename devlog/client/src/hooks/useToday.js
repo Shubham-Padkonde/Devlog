@@ -1,26 +1,52 @@
-import { useLayoutEffect, useRef } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useWorkspace } from './data';
 import useContinuation from './useContinuation';
 import { get } from '../utils/api';
 
-function useFirstPage(queryKey, url) {
+// The authenticated shell owns this list. There is no durable history of
+// private titles or URLs and unsuccessful or stale detail reads never enter it.
+export function useRecentIssue(issue, authorized) {
+  const { user, recentIssues: recentIssuesRef } = useWorkspace();
+  const id = issue?._id;
+  const project = issue?.project;
+  useEffect(() => {
+    if (!authorized || !id) return;
+    const viewer = user._id;
+    recentIssuesRef.current = [{ viewer, issue: id, project },
+      ...recentIssuesRef.current.filter(row => row.viewer === viewer && row.issue !== id)].slice(0, 6);
+  }, [authorized, id, project, recentIssuesRef, user._id]);
+}
+
+function useFirstPage(queryKey, url, params) {
   return useQuery({
     queryKey,
-    queryFn: ({ signal }) => get(url, {}, signal),
+    queryFn: ({ signal }) => get(url, params?.() ?? {}, signal),
     refetchOnMount: 'always',
     gcTime: 0,
   });
 }
 
 export default function useToday() {
-  const { user, projects, returnToTodayRef } = useWorkspace();
+  const { user, projects, returnToTodayRef, recentIssues } = useWorkspace();
   const { key } = useLocation();
+  const [params, setParams] = useSearchParams();
+  const filters = {};
+  if (Object.hasOwn(focusOptions, params.get('focus'))) filters.focus = params.get('focus');
+  if (projects.some(p => p._id === params.get('project'))) filters.project = params.get('project');
+  function filter(name, value) {
+    const next = { ...filters, [name]: value };
+    if (!value) delete next[name];
+    setParams(next, { replace: true });
+  }
   const container = useRef(null);
   const returning = useRef(null);
-  const today = useFirstPage(['today'], '/today');
-  const queue = useContinuation('/today', today.data, 'waiting', 'waitingNext', 'cursor');
+  const today = useFirstPage(['today', 'waiting', filters], '/today', () => {
+    const recent = recentIssues.current.filter(r => r.viewer === user._id).map(r => r.issue).join(',');
+    return recent ? { ...filters, recent } : filters;
+  });
+  const queue = useContinuation('/today', today.data, 'waiting', 'waitingNext', 'cursor', filters);
   const inbox = useFirstPage(['today', 'mentions'], '/issues/mentions');
   const mentions = useContinuation('/issues/mentions', inbox.data, 'items', 'next', 'cursor');
 
@@ -50,7 +76,7 @@ export default function useToday() {
   useLayoutEffect(() => {
     const saved = returning.current;
     const root = container.current;
-    if (!saved || !root) return;
+    if (!saved || !root || !today.data) return;
     // A fresh user action while the lists were loading takes priority.
     if (saved.key !== key || saved.user !== user._id || document.activeElement !== document.body) {
       returning.current = null;
@@ -88,5 +114,10 @@ export default function useToday() {
       fallback.scrollIntoView({ block: fallback === root ? 'start' : 'center' });
     }
   });
-  return { today, queue, inbox, mentions, container, rememberPosition };
+  return { today, queue, inbox, mentions, container, rememberPosition, filters, filter };
 }
+
+export const focusOptions = {
+  attention: 'Needs attention', assigned: 'Assigned to me', reviews: 'Review requests',
+  overdue: 'Overdue', upcoming: 'Due in 7 days', blocked: 'Blocked', sprint: 'In active sprints',
+};

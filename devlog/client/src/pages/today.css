@@ -207,3 +207,72 @@
   justify-content: space-between;
   gap: 8px;
 }
+.today-tools,
+.today-tools [role=group],
+.recent-issues a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.today-tools {
+  justify-content: space-between;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.today-tools h2 {
+  margin: 0;
+}
+.today-tools [role=group] {
+  min-width: 0;
+}
+.today-tools select {
+  min-width: 0;
+  max-width: 230px;
+  text-overflow: ellipsis;
+  min-height: 40px;
+}
+.focus-help {
+  margin-bottom: 12px;
+}
+.today-meta {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.today-meta a,
+.recent-issues a:hover {
+  color: var(--active);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.today-meta time {
+  color: var(--ink);
+  font-weight: 570;
+}
+.today-meta .past-due {
+  color: var(--danger);
+}
+.recent-issues {
+  list-style: none;
+  padding: 0;
+}
+.recent-issues a {
+  min-height: 44px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-weight: 540;
+}
+.recent-issues small {
+  margin-inline-start: auto;
+}
+@media (max-width: 560px) {
+  .today-tools [role=group] {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .today-tools select {
+    flex: 1 1 174px;
+    max-width: 100%;
+    min-height: 44px;
+  }
+}

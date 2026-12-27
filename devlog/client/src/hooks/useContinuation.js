@@ -3,7 +3,7 @@ import { get, refresh } from '../utils/api';
 
 // The signed first cursor changes with the viewer, scope or any project
 // revision. Old pages then disappear without mixing two snapshots.
-export default function useContinuation(url, first, rows, next, param) {
+export default function useContinuation(url, first, rows, next, param, filters) {
   const cursor = first?.[next];
   const query = useInfiniteQuery({
     queryKey: ['continuation', url, cursor],
@@ -13,7 +13,7 @@ export default function useContinuation(url, first, rows, next, param) {
     getNextPageParam: (page) => page[next] || undefined,
     queryFn: async ({ signal, pageParam }) => {
       try {
-        return await get(url, { [param]: pageParam }, signal);
+        return await get(url, { [param]: pageParam, ...filters }, signal);
       } catch (error) {
         if (!signal.aborted && [400, 403, 404, 409].includes(error.response?.status)) refresh();
         throw error;

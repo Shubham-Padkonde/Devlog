@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, CheckCheck, ClipboardPenLine, Eye, UserRound } from 'lucide-react';
 import { useWorkspace } from '../hooks/data';
-import useToday from '../hooks/useToday';
+import useToday, { focusOptions } from '../hooks/useToday';
 import { api, cache, message } from '../utils/api';
 import { pathFor } from '../utils/config';
 import { describe, issueLink, nameOf, when } from '../utils/handoff';
@@ -12,8 +12,9 @@ import { Mentions } from '../components/Discussion';
 import './today.css';
 
 const fromToday = { fromToday: true };
-function Waiting({ item, project, user }) {
+function Waiting({ item, project, user, day }) {
   const { issue, assigned, review, latest, blockers = [] } = item;
+  const { activeSprint, due } = issue;
   return (
     <article className="waiting-row" data-project={project._id}>
       <span className={'reason-icon' + (review ? ' review' : '')}>
@@ -23,6 +24,16 @@ function Waiting({ item, project, user }) {
         <div className="today-meta">
           <span className="ticket">{issue.issueId}</span>
           <span>{project.name}</span>
+          {assigned && due && (
+            <time className={due < day ? 'past-due' : ''} dateTime={due}>
+              {due < day ? 'Overdue' : due === day ? 'Due today' : 'Due'} · {due}
+            </time>
+          )}
+          {activeSprint && (
+            <Link data-source={issue._id + '-sprint'} to={'/projects/' + project._id + '/planning?sprint=' + activeSprint._id}>
+              Sprint · {activeSprint.name} · ends {activeSprint.endDate}
+            </Link>
+          )}
         </div>
         <h3>{issue.title}</h3>
         <p>
@@ -124,20 +135,40 @@ function CatchUp({ page, project, user }) {
   );
 }
 
+function Recent({ rows, byId }) {
+  const issues = rows?.filter(issue => byId.has(issue.project));
+  if (!issues?.length) return null;
+  return (
+    <section aria-label="Recently viewed" data-stream="recent">
+      <h2 tabIndex={-1}>Recently viewed</h2>
+      <ul className="recent-issues">
+        {issues.map(issue => (
+          <li key={issue._id} data-project={issue.project}>
+            <Link data-source={issue._id} to={issueLink(issue)} state={fromToday}>
+              <span className="ticket">{issue.issueId}</span> {issue.title}
+              <small>{byId.get(issue.project).name}</small>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export default function Today() {
   const { user, projects } = useWorkspace();
-  const { today, queue, inbox, mentions, container, rememberPosition } = useToday();
+  const { today, queue, inbox, mentions, container, rememberPosition, filter, filters } = useToday();
   const pref = 'start:' + user._id;
   const [home, setHome] = useState(() => localStorage.getItem(pref) === '/today');
   const [projectId, prepare] = useState('');
-  if (today.isPending) return <Skeleton />;
-  if (!today.data) return <Failure retry={today.refetch} />;
+  const { data } = today;
+  const filtered = !!(filters.focus || filters.project);
   const byId = new Map(projects.map((p) => [p._id, p]));
   const waiting = queue.items.filter((item) => byId.has(item.issue.project));
-  const total = Object.keys(today.data.revisions).every((id) => byId.has(id))
-    ? today.data.waitingTotal ?? waiting.length
+  const total = Object.keys(data?.revisions ?? {}).every((id) => byId.has(id))
+    ? data?.waitingTotal ?? waiting.length
     : waiting.length;
-  const updates = today.data.updates.filter((page) => byId.has(page.project));
+  const updates = data?.updates.filter((page) => byId.has(page.project));
   function toggleHome() {
     if (home) localStorage.removeItem(pref);
     else localStorage.setItem(pref, '/today');
@@ -160,23 +191,39 @@ export default function Today() {
           </button>
         )}
       </header>
-      {today.isError && (
+      {today.isError && data && (
         <button className="notice" onClick={() => today.refetch()}>
           Updates may be out of date. Retry
         </button>
       )}
       <section aria-label="Waiting on you" data-stream="waiting">
-        <h2 tabIndex={-1}>
-          Waiting on you <span className="count">{total}</span>
-        </h2>
-        {waiting.length ? (
+        <div className="today-tools">
+          <h2 tabIndex={-1}>
+            Waiting on you {data && <span className="count" aria-live="polite">{total}</span>}
+          </h2>
+          <div role="group" aria-label="Filter waiting work">
+            <select aria-label="Focus" value={filters.focus || ''} onChange={e => filter('focus', e.target.value)}>
+              <option value="">All waiting work</option>
+              {Object.entries(focusOptions).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+            <select aria-label="Waiting project" value={filters.project || ''} onChange={e => filter('project', e.target.value)}>
+              <option value="">All projects</option>
+              {projects.map(p => <option key={p._id} value={p._id}>{p.name}</option>)}
+            </select>
+          </div>
+        </div>
+        {filters.focus === 'attention' && <p className="focus-help">
+          Review requests, blocked assignments and work overdue or due within seven days (UTC).
+        </p>}
+        {today.isPending ? <Skeleton /> : !data ? <Failure retry={today.refetch} /> : waiting.length ? (
           <div className="waiting-list">
             {waiting.map((item) => (
-              <Waiting key={item.issue._id} item={item} project={byId.get(item.issue.project)} user={user} />
+              <Waiting key={item.issue._id} item={item} day={data.day} project={byId.get(item.issue.project)} user={user} />
             ))}
           </div>
         ) : (
-          <p>No open reviews or unfinished assignments.</p>
+          <p>{filtered ? 'No work matches these filters. Try all waiting work or all projects.' :
+            'No open reviews or unfinished assignments.'}</p>
         )}
         {queue.more && (
           <div className="waiting-pages">
@@ -187,8 +234,9 @@ export default function Today() {
           </div>
         )}
       </section>
+      <Recent rows={data?.recent} byId={byId} />
       <Mentions inbox={inbox} pages={mentions} />
-      <section aria-label="Since you left" data-stream="updates">
+      {data && <section aria-label="Since you left" data-stream="updates">
         <h2 tabIndex={-1}>Since you left</h2>
         {updates.length ? (
           updates.map((page) => (
@@ -197,7 +245,7 @@ export default function Today() {
         ) : (
           <p>You’re caught up.</p>
         )}
-      </section>
+      </section>}
       {byId.has(projectId) && (
         <Handoff project={byId.get(projectId)} select={prepare} close={() => prepare('')} />
       )}
