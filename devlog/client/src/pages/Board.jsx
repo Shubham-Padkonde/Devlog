@@ -18,7 +18,7 @@ import {
 import { toast } from 'react-hot-toast';
 import { useIssues, useWorkspace, useDelayed } from '../hooks/data';
 import { message, requestKey, refresh } from '../utils/api';
-import { dateText, priorities, statuses } from '../utils/config';
+import { canEdit, dateText, priorities, statuses } from '../utils/config';
 import {
   Avatar,
   Faces,
@@ -61,7 +61,8 @@ function Card({ issue, select }) {
   );
 }
 function Column({ value, count, items, disabled, select }) {
-  const { create } = useWorkspace();
+  const { create, project, user } = useWorkspace();
+  const writable = canEdit(project,user);
   return (
     <section className="column" aria-label={statuses[value]}>
       <header>
@@ -69,13 +70,13 @@ function Column({ value, count, items, disabled, select }) {
           <Status value={value} />
         </h2>
         <span className="count">{count}</span>
-        <button
+        {writable && <button
           className="icon-btn"
           aria-label={'Add issue to ' + statuses[value]}
           onClick={() => create(value)}
         >
           <Plus />
-        </button>
+        </button>}
       </header>
       <Droppable droppableId={value}>
         {(drop, state) => (
@@ -107,7 +108,7 @@ function Column({ value, count, items, disabled, select }) {
               </Draggable>
             ))}
             {drop.placeholder}
-            {!items.length && !state.isDraggingOver && (
+            {writable && !items.length && !state.isDraggingOver && (
               <button className="empty-column" onClick={() => create(value)}>
                 <Plus size={16} />
                 Add issue
@@ -231,7 +232,7 @@ export default function Board({ mine = false }) {
   const [send] = useState(requestKey);
   const query = useIssues(project?._id, { ...filters, sort, q: q || undefined });
   const filtered = !!(Object.keys(filters).length || q);
-  const locked = filtered || !!search.trim() || sort !== 'manual' || query.hasNextPage || query.isError;
+  const locked = (!mine && !canEdit(project,user)) || filtered || !!search.trim() || sort !== 'manual' || query.hasNextPage || query.isError;
   const counts = query.data?.pages[0]?.counts || {};
   const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
   const items = pending || query.data?.pages.flatMap((p) => p.items) || [];
@@ -303,7 +304,7 @@ export default function Board({ mine = false }) {
               <span className="sr-only">View project members</span>
               <Faces members={project.members} size={32} />
             </Link>
-            {user._id === project.createdBy && (
+            {user._id === project.createdBy && !project.sample && (
               <button className="btn invite" onClick={() => open({ type: 'invite', p: project })}>
                 <UserPlus size={15} />
                 Invite
@@ -416,7 +417,7 @@ export default function Board({ mine = false }) {
       )}
       {params.get('issue') && project && (
         <IssueDrawer
-          key={params.get('issue')}
+          key={params.get('issue') + String(canEdit(project,user))}
           id={params.get('issue')}
           close={() => state?.fromToday ? go(-1) : setParams({}, { replace: true })}
         />

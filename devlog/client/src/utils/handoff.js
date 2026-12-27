@@ -13,7 +13,8 @@ export function describe(event, project, user) {
   const actions = {
     'project.created': 'created this project',
     'project.edited': 'updated project details',
-    'member.added': 'added ' + subject,
+    'member.added': event.actor === event.subject ? 'joined the project' : 'added ' + subject,
+    'member.role': 'changed access for ' + subject + ' to ' + event.role,
     'member.removed': 'removed a project member',
     'issue.created': 'created the issue' + (event.subject ? ' and assigned it to ' + subject : ''),
     'issue.assigned': event.subject ? 'assigned the issue to ' + subject : 'cleared the assignment',

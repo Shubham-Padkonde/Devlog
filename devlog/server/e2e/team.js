@@ -41,7 +41,10 @@ module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', op
         const member = await account(memberName);
         const project = await post(owner.page, 'projects', { name: 'Private test board' });
         const members = 'projects/' + project._id + '/members';
-        await post(owner.page, members, { userId: member.user._id });
+        const invite = await post(owner.page, 'projects/' + project._id + '/invitations', {
+          userId: member.user._id,
+        });
+        await post(member.page, 'projects/invitations/' + invite._id + '/respond', { action: 'accept' });
         const issue = await post(owner.page, 'issues', {
           projectId: project._id,
           title: 'Private draft',

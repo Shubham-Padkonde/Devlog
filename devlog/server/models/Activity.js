@@ -16,13 +16,14 @@ const schema = new mongoose.Schema({
     type: String,
     required: true,
     enum: [
-      'project.created', 'project.edited', 'member.added', 'member.removed',
+      'project.created', 'project.edited', 'member.added', 'member.removed', 'member.role',
       'issue.created', 'issue.edited', 'issue.assigned', 'issue.moved', 'issue.commented',
       'review.requested', 'review.approved', 'review.changes', 'review.cancelled',
     ],
   },
   at: { type: Date, required: true },
   status: String,
+  role: { type: String, enum: ['member', 'viewer'] },
 }, { versionKey: false });
 
 schema.index({ project: 1, revision: 1, sequence: 1 }, { unique: true });

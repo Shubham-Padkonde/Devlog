@@ -4,7 +4,7 @@ import { Link2, Pencil, Trash2, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useDraft, useDraftSave } from '../hooks/useDraft';
 import { useWorkspace } from '../hooks/data';
-import { statuses, priorities, labels, pathFor } from '../utils/config';
+import { statuses, priorities, labels, pathFor, canEdit } from '../utils/config';
 import { get, message, refresh, requestKey } from '../utils/api';
 import Reviews from './Reviews';
 import { Modal, Avatar, Conflicts, Failure, Skeleton, Priority, Tag } from './Kit';
@@ -14,18 +14,8 @@ function Fields({ draft, update, members, create }) {
     value: draft[name] || '',
     onChange: (e) => update(name, name === 'assignee' ? e.target.value || null : e.target.value),
   });
-  return (
+  const details = (
     <>
-      <label>
-        Title
-        <input
-          data-focus
-          required
-          maxLength={200}
-          placeholder="What needs to be done?"
-          {...bind('title')}
-        />
-      </label>
       <label>
         Description
         <textarea
@@ -89,9 +79,25 @@ function Fields({ draft, update, members, create }) {
       </div>
     </>
   );
+  return (
+    <>
+      <label>
+        Title
+        <input
+          data-focus
+          required
+          maxLength={200}
+          placeholder="What needs to be done?"
+          {...bind('title')}
+        />
+      </label>
+      {create ? <details className="issue-details"><summary>Details</summary>{details}</details> : details}
+    </>
+  );
 }
 export function CreateIssue({ initial, close }) {
-  const { projects } = useWorkspace();
+  const { projects: all, user } = useWorkspace();
+  const projects = all.filter(p => canEdit(p,user));
   const [projectId, select] = useState(initial.p?._id || projects[0]?._id);
   const project = projects.find((p) => p._id === projectId);
   const [draft, update] = useState({ priority: 'medium', status: initial.status || 'backlog', title: '' });
@@ -143,7 +149,7 @@ export function CreateIssue({ initial, close }) {
           <Fields
             draft={draft}
             update={(name, value) => update({ ...draft, [name]: value })}
-            members={project?.members || []}
+            members={project.members.filter(m=>canEdit(project,m))}
             create
           />
           {error && <p role="alert">{error}</p>}
@@ -163,6 +169,7 @@ export function CreateIssue({ initial, close }) {
 
 export function IssueDrawer({ id, close }) {
   const { project, user } = useWorkspace();
+  const viewer = !canEdit(project, user);
   const url = '/issues/' + id;
   const detail = useQuery({
     queryKey: ['detail', project._id, id],
@@ -237,7 +244,7 @@ export function IssueDrawer({ id, close }) {
   }
   return (
     <Modal drawer label={issue.issueId} close={close} busy={busy}>
-      {editing ? (
+      {editing && !viewer ? (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -246,7 +253,7 @@ export function IssueDrawer({ id, close }) {
           }}
         >
           <fieldset disabled={busy}>
-            <Fields draft={editor.values} update={editor.change} members={project.members} />
+            <Fields draft={editor.values} update={editor.change} members={project.members.filter(m=>canEdit(project,m))} />
             <Conflicts editor={editor} members={project.members} />
             {invalidAssignee && <p role="alert">This member left the project. Choose another assignee.</p>}
           </fieldset>
@@ -271,10 +278,10 @@ export function IssueDrawer({ id, close }) {
         <>
           <h1>{issue.title}</h1>
           <div className="issue-actions">
-            <button className="btn" disabled={busy} onClick={edit}>
+            {!viewer && <button className="btn" disabled={busy} onClick={edit}>
               <Pencil size={15} />
               Edit
-            </button>
+            </button>}
             <button className="btn" onClick={copyLink}>
               <Link2 size={16} />
               Copy link
@@ -323,7 +330,7 @@ export function IssueDrawer({ id, close }) {
             <select
               id="change-status"
               value={issue.status}
-              disabled={busy}
+              disabled={busy || viewer}
               onChange={(e) =>
                 save('post', url + '/move', {
                   status: e.target.value,
@@ -373,7 +380,7 @@ export function IssueDrawer({ id, close }) {
               </div>
             </div>
           ))}
-          <form
+          {!viewer && <form
             onSubmit={(e) => {
               e.preventDefault();
               if (!busy && comment.trim())
@@ -393,7 +400,7 @@ export function IssueDrawer({ id, close }) {
               <Send size={15} />
               Comment
             </button>
-          </form>
+          </form>}
         </>
       )}
     </Modal>

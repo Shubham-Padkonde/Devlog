@@ -1,0 +1,39 @@
+.invitation-list,
+.get-started {
+  margin-block: 18px 26px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.get-started,
+.invite-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 22px;
+}
+.get-started { padding: clamp(18px, 3vw, 36px); }
+.get-started p { max-width: 60ch; color: var(--sub); }
+.get-started .actions, .invite-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+}
+.invite-row { padding: 14px 18px; justify-content: space-between; }
+.invite-row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.invite-row small, .invite-fields small {
+  display: block;
+  color: var(--sub);
+  line-height: 1.6;
+}
+.invite-row small { margin-top: 4px; }
+.invite-fields .search { margin: 0; }
+.invite-fields label { display: grid; gap: 6px; }
+.dialog-body > .invitation-list { margin: 0; }
+.person > .role-select { display: flex; margin-left: auto; }
+.person .role-select select { font-size: 13px; padding: 7px; }
+.person .role-select select:not(:disabled) { cursor: pointer; }
+.team-note { font-size: 14px; color: var(--sub); }
+.invitation-list .actions { padding: 0; }

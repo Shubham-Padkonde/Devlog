@@ -41,7 +41,9 @@ async function project(owner, name = 'Alpha') {
   return (await req(owner, 'post', 'projects', { name }).expect(201)).body;
 }
 async function add(p, member) {
-  await req(owner, 'post', 'projects/' + p._id + '/members', { userId: member._id }).expect(200);
+  const path = 'projects/' + p._id + '/invitations';
+  const invite = (await req(owner, 'post', path, { userId: member._id }).expect(201)).body;
+  await req(member, 'post', 'projects/invitations/' + invite._id + '/respond', { action: 'accept' }).expect(200);
 }
 function create(p, title, extra = {}) {
   return req(owner, 'post', 'issues', { title, projectId: p._id, ...extra });

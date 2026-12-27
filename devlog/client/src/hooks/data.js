@@ -52,6 +52,7 @@ export function useLive() {
       degraded = false;
       sync();
     });
+    socket.on('invitations', () => cache.invalidateQueries({ queryKey: ['invitations'] }));
     socket.on('changed', changed);
     socket.on('revoked', revoke);
     socket.on('seen', () => cache.invalidateQueries({ queryKey: ['today'] }));

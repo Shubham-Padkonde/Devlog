@@ -7,7 +7,8 @@ export const cache = new QueryClient({
 });
 const revisions = new Map();
 const workspace = {
-  predicate: (q) => ['dashboard', 'issues', 'detail', 'today', 'handoff'].includes(q.queryKey[0]),
+  predicate: (q) =>
+    ['dashboard', 'issues', 'detail', 'today', 'handoff', 'views', 'discovery', 'invitations'].includes(q.queryKey[0]),
 };
 export const api = axios.create({
   baseURL: '/api',
@@ -51,11 +52,14 @@ function forgetProject(id) {
   toast.remove();
   cache.removeQueries({
     predicate: (q) =>
-      ['issues', 'detail', 'candidates', 'handoff'].includes(q.queryKey[0]) && q.queryKey[1] === id,
+      ['issues', 'detail', 'comment', 'candidates', 'handoff'].includes(q.queryKey[0]) && q.queryKey[1] === id,
   });
-  // My issues spans projects. Clear it before refetching, even if the retry fails.
+  // Cross-project lists, mentions and extra pages can still reference the
+  // former project. Drop all their results even if the refetch fails.
   cache.resetQueries({
-    predicate: (q) => q.queryKey[0] === 'today' || (q.queryKey[0] === 'issues' && !q.queryKey[1]),
+    predicate: (q) =>
+      ['today', 'views', 'discovery', 'invitations', 'continuation'].includes(q.queryKey[0]) ||
+      (q.queryKey[0] === 'issues' && !q.queryKey[1]),
   });
 }
 
@@ -83,17 +87,18 @@ export function changed({ project, revision }) {
 export async function get(url, params, signal) {
   const { data } = await api.get(url, { params, signal });
   signal?.throwIfAborted();
+  const roster = url === '/dashboard' && data.projects;
   const versions =
-    data.projects?.map((p) => [p._id, p.revision]) ??
+    (roster ? roster.map((p) => [p._id, p.revision]) : null) ??
     (data.projectRevision != null
       ? [[data.project, data.projectRevision]]
       : Object.entries(data.revisions || {}));
   for (const [id, revision] of versions) {
     if (revision < revisions.get(id)) throw Error('Outdated response');
   }
-  if (data.projects) {
+  if (roster) {
     const previous = cache.getQueryData(['dashboard'])?.projects || [];
-    for (const p of previous) if (!data.projects.some((next) => next._id === p._id)) forgetProject(p._id);
+    for (const p of previous) if (!roster.some((next) => next._id === p._id)) forgetProject(p._id);
   }
   for (const [id, revision] of versions) revisions.set(id, revision);
   return data;

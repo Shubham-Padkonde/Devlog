@@ -46,11 +46,18 @@ function checkLinks(rows) {
   const reviews = byId(rows.reviews);
   const account = (id) => users.has(String(id));
   const member = (project, id) => project.members.some((m) => same(m, id));
+  const collaborator = (project, id) => member(project, id) &&
+    !(project.viewers || []).some((viewer) => same(viewer, id));
   const counter = rows.sequences.find((row) => row._id === 'DL')?.counter;
 
   for (const project of rows.projects) {
     requireLink(Array.isArray(project.members) && project.members.every(account) &&
       member(project, project.createdBy));
+    requireLink(collaborator(project, project.createdBy) &&
+      (project.viewers || []).every((id) => member(project, id)) &&
+      (project.mutedMentions || []).every((id) => member(project, id)) &&
+      (project.invitations || []).every((invite) => account(invite.recipient) &&
+        !member(project, invite.recipient) && ['viewer', 'member'].includes(invite.role)));
     for (const [viewer, position] of Object.entries(project.seenBy || {})) {
       // Deleting an issue can erase the original event without invalidating this cursor.
       requireLink(member(project, viewer) && Number(position.revision) <= Number(project.revision) &&
@@ -59,7 +66,7 @@ function checkLinks(rows) {
   }
   for (const issue of rows.issues) {
     const project = projects.get(String(issue.project));
-    requireLink(project && account(issue.reporter) && (!issue.assignee || member(project, issue.assignee)));
+    requireLink(project && account(issue.reporter) && (!issue.assignee || collaborator(project, issue.assignee)));
     if (Object.hasOwn(issue, 'contentVersion')) {
       const version = Number(issue.contentVersion);
       requireLink(issue.contentVersion != null && Number.isSafeInteger(version) &&
@@ -80,7 +87,7 @@ function checkLinks(rows) {
         Number(review.reviewedVersion) <= content);
     }
     if (review.status === 'open') {
-      requireLink(member(project, review.requester) && member(project, review.reviewer));
+      requireLink(collaborator(project, review.requester) && collaborator(project, review.reviewer));
     }
   }
   for (const event of rows.activities) {

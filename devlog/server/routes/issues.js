@@ -5,7 +5,7 @@ const Review = require('../models/Review');
 const list = require('../services/issueList');
 const { continuation, token } = require('../services/continuation');
 const mongoose = require('mongoose');
-const { id, text, fail, projectFor, issueFor } = require('../services/access');
+const { id, text, fail, isViewer, projectFor, issueFor } = require('../services/access');
 const { nextNumber } = require('../services/db');
 const write = require('../services/write');
 
@@ -75,7 +75,7 @@ router.get('/:id', async (req, res) => {
 });
 
 function verifyAssignee(project, input) {
-  if (input.assignee && !project.members.includes(input.assignee)) fail(400, 'Select a project member.');
+  if (input.assignee && (!project.members.includes(input.assignee) || isViewer(project, input.assignee))) fail(400, 'Select a project member.');
 }
 async function append(project, column, session) {
   const last = await Issue.findOne({ project, status: column })
@@ -96,6 +96,7 @@ router.post('/', async (req, res) => {
     .parse(req.body);
   const resource = await write(req, async (session) => {
     const project = await projectFor(req.user, projectId, false, session);
+    if (isViewer(project, req.user)) fail(403, 'Viewers have read-only access.');
     verifyAssignee(project, input);
     project.revision++;
     await project.save({ session });
@@ -116,6 +117,7 @@ router.post('/', async (req, res) => {
 async function modify(req, res, handler, deleted = false) {
   const resource = await write(req, async (session) => {
     const { issue, project } = await issueFor(req.user, req.params.id, deleted, session);
+    if (isViewer(project, req.user)) fail(403, 'Viewers have read-only access.');
     const change = await handler(issue, project, session);
     project.revision++;
     await project.save({ session });
@@ -212,7 +214,7 @@ router.post('/:id/reviews', (req, res) =>
     const { reviewer, expectedVersion } = z.strictObject({ reviewer: id, expectedVersion: version })
       .parse(req.body);
     checkVersion(issue, expectedVersion);
-    if (req.user._id.equals(reviewer) || !project.members.includes(reviewer))
+    if (req.user._id.equals(reviewer) || !project.members.includes(reviewer) || isViewer(project, reviewer))
       fail(400, 'Choose another current project member.');
     const [review] = await Review.create([{
       project: project._id, issue: issue._id, requester: req.user._id, reviewer,

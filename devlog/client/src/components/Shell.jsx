@@ -21,9 +21,11 @@ import {
 } from 'lucide-react';
 import { Workspace, useLive } from '../hooks/data';
 import { api, get, cache, clearPrivateQueries, revoke } from '../utils/api';
-import { pathFor } from '../utils/config';
+import { canEdit, pathFor } from '../utils/config';
 import { Avatar, ProjectIcon, Logo, Failure, Skeleton, Modal } from './Kit';
-import { ProjectForm, Invite } from './ProjectForms';
+import { ProjectForm } from './ProjectForms';
+import { Invite } from './Invitations';
+import './teams.css';
 import { CreateIssue } from './IssueForms';
 
 const routes = [
@@ -58,6 +60,12 @@ export default function Shell({ user, toggle, dark }) {
     queryKey: ['dashboard'],
     queryFn: ({ signal }) => get('/dashboard', {}, signal),
   });
+  const invitations = useQuery({
+    queryKey: ['invitations'],
+    queryFn: ({ signal }) => get('/projects/invitations', {}, signal),
+    refetchInterval: 30000,
+    gcTime: 0,
+  });
   const projects = dashboard.data?.projects;
   const project = projects?.find((p) => p._id === projectId);
   const title = routes.find((r) => r[0] === pathname)?.[2] || project?.name || 'DevLog';
@@ -70,8 +78,11 @@ export default function Shell({ user, toggle, dark }) {
     setStars(updated);
     localStorage.setItem(pref, JSON.stringify(updated));
   }
-  function create(status = 'backlog', p = project) {
-    open(projects.length ? { type: 'issue', status, p } : { type: 'project', thenIssue: true });
+  const editable = project || projects?.find((p) => canEdit(p, user));
+  const canCreate = !projects?.length || canEdit(editable, user);
+  function create(status = 'backlog', p = editable) {
+    if (!projects.length) open({ type: 'project', thenIssue: true });
+    else if (canEdit(p, user)) open({ type: 'issue', status, p });
   }
   useEffect(() => {
     function keys(e) {
@@ -85,16 +96,16 @@ export default function Shell({ user, toggle, dark }) {
         document.querySelector('dialog[open]')
       )
         return;
-      if (e.key === 'c') {
+      if (e.key === 'c' && canCreate) {
         e.preventDefault();
-        open(projects.length ? { type: 'issue', p: project } : { type: 'project', thenIssue: true });
+        open(projects.length ? { type: 'issue', p: editable } : { type: 'project', thenIssue: true });
       }
       if (e.key === '?') open({ type: 'help' });
       if (e.key === '[') setCollapsed((c) => !c);
     }
     window.addEventListener('keydown', keys);
     return () => window.removeEventListener('keydown', keys);
-  }, [projects, project]);
+  }, [projects, editable, canCreate]);
 
   async function logout() {
     signing('Signing out…');
@@ -124,7 +135,7 @@ export default function Shell({ user, toggle, dark }) {
     .sort((a, b) => Number(stars.includes(b._id)) - Number(stars.includes(a._id)));
   const target = projects.find((p) => p._id === dialog?.p?._id);
   const close = () => open(null);
-  const workspace = { user, projects, project, create, open, star, stars, returnToTodayRef };
+  const workspace = { user, invitations, projects, project, create, open, star, stars, returnToTodayRef };
   return (
     <Workspace.Provider value={workspace}>
       <div className={'shell ' + (collapsed ? 'collapsed ' : '') + (menu ? 'menu-open' : '')}>
@@ -151,6 +162,9 @@ export default function Shell({ user, toggle, dark }) {
                   <Icon />
                   {label}
                   {to === '/my-issues' && <span className="count">{dashboard.data.mine}</span>}
+                  {to === '/team' && !!invitations.data?.length && (
+                    <span aria-label="Pending invitations" className="count">{invitations.data.length}</span>
+                  )}
                 </NavLink>
               ))}
             </nav>
@@ -236,10 +250,13 @@ export default function Shell({ user, toggle, dark }) {
               <i />
               {connection}
             </div>
-            <button className="btn primary" onClick={() => create()}>
-              <Plus size={17} strokeWidth={2.3} />
-              New issue<kbd>C</kbd>
-            </button>
+            {project?.sample && <small>Private sample</small>}
+            {canCreate ? (
+              <button className="btn primary" onClick={() => create()}>
+                <Plus size={17} strokeWidth={2.3} />
+                New issue<kbd>C</kbd>
+              </button>
+            ) : <small>View only</small>}
           </header>
           {dashboard.isError && (
             <button className="notice" onClick={() => dashboard.refetch()}>
@@ -283,7 +300,9 @@ export default function Shell({ user, toggle, dark }) {
           }}
         />
       )}
-      {dialog?.type === 'invite' && target && <Invite project={target} close={close} />}
+      {dialog?.type === 'invite' && target?.createdBy === user._id && !target.sample && (
+        <Invite project={target} close={close} />
+      )}
       {dialog?.type === 'help' && (
         <Modal label="Keyboard shortcuts" close={close}>
           {Object.entries({

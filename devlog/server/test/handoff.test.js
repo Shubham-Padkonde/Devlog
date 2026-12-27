@@ -53,6 +53,15 @@ const respond = (user, id, action, expectedVersion = 0) =>
 const mark = (event) => post(alex, project + '/seen', { eventId: event._id }).expect(204);
 const history = (id) => Activity.find({ project: id }).sort('revision sequence');
 
+async function join() {
+  const invite = (await post(priya, project + '/invitations', { userId: alex._id }).expect(201)).body;
+  await post(alex, 'projects/invitations/' + invite._id + '/respond', { action: 'accept' }).expect(200);
+  // Establish the same starting inbox as the review scenario, after admission.
+  const admission = (await today(priya)).updates[0].events.at(-1);
+  assert.equal(admission.kind, 'member.added');
+  await post(priya, project + '/seen', { eventId: admission._id }).expect(204);
+}
+
 before(async () => {
   repl = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: '8.0.12' } });
   await connect('devlog_handoff');
@@ -65,7 +74,7 @@ beforeEach(async () => {
   outsider = await account('Kai');
   const board = (await post(priya, 'projects', { name: 'Atlas' }).expect(201)).body;
   project = 'projects/' + board._id;
-  await post(priya, project + '/members', { userId: alex._id }).expect(200);
+  await join();
   const card = (await post(priya, 'issues', { title: 'Retry checkout', projectId: board._id }).expect(201)).body;
   issue = 'issues/' + card._id;
 });
@@ -259,7 +268,7 @@ test('outsiders and removed members cannot read project counts, replay writes or
   const rows = await Activity.find({ project: card.project, revision: updated.revision }).sort('sequence');
   assert.deepEqual(rows.map((e) => e.kind), ['member.removed', 'issue.assigned', 'review.cancelled', 'review.cancelled']);
   assert.deepEqual(rows.map((e) => e.sequence), [0, 1, 2, 3]);
-  await post(priya, project + '/members', { userId: alex._id }).expect(200);
+  await join();
   assert.deepEqual((await today()).waiting, []);
   assert.deepEqual((await today()).updates, []);
 });

@@ -1,11 +1,8 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import toast from 'react-hot-toast';
-import { Plus, Trash2 } from 'lucide-react';
-import { api, message, requestKey, refresh } from '../utils/api';
+import { Trash2 } from 'lucide-react';
+import { message, requestKey, refresh } from '../utils/api';
 import { useDraft, useDraftSave } from '../hooks/useDraft';
-import { useDelayed, useWorkspace } from '../hooks/data';
-import { Avatar, Modal, Conflicts, ProjectIcon, SearchField, Failure } from './Kit';
+import { Modal, Conflicts, ProjectIcon } from './Kit';
 
 export function ProjectForm({ project, close, saved, deleting, deleted }) {
   const editor = useDraft({
@@ -169,59 +166,6 @@ export function ProjectForm({ project, close, saved, deleting, deleted }) {
           </div>
         </fieldset>
       </form>
-    </Modal>
-  );
-}
-export function Invite({ project, close }) {
-  const [value, set] = useState('');
-  const [busy, adding] = useState(false);
-  const [send] = useState(requestKey);
-  const { projects } = useWorkspace();
-  const p = projects.find((x) => x._id === project._id);
-  const search = useDelayed(value.trim());
-  const complete = search === value.trim() && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(search);
-  const query = useQuery({
-    queryKey: ['candidates', project._id, search, p?.revision],
-    enabled: complete && !!p,
-    queryFn: async ({ signal }) =>
-      (await api.post('/projects/' + project._id + '/candidates', { email: search }, { signal })).data,
-    gcTime: 0,
-  });
-  async function add(u) {
-    adding(true);
-    try {
-      await send('post', '/projects/' + project._id + '/members', { userId: u._id });
-      toast.success(u.name + ' joined ' + p.name);
-      close();
-    } catch (e) {
-      toast.error(message(e));
-      adding(false);
-    }
-  }
-  return (
-    <Modal label={'Invite to ' + project.name} close={close}>
-      <SearchField value={value} set={set} placeholder="Account email" email />
-      {!complete ? (
-        <p>Enter the full email of an existing DevLog account.</p>
-      ) : query.isPending ? (
-        <p>Searching…</p>
-      ) : query.isError ? (
-        <Failure retry={query.refetch} />
-      ) : query.data.length ? (
-        query.data.map((u) => (
-          <div className="person" key={u._id}>
-            <Avatar user={u} />
-            <strong>{u.name}</strong>
-
-            <button className="btn" onClick={() => add(u)} disabled={busy}>
-              <Plus size={14} />
-              Add
-            </button>
-          </div>
-        ))
-      ) : (
-        <p>No matching accounts outside this project.</p>
-      )}
     </Modal>
   );
 }

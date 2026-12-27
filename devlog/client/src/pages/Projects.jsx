@@ -1,9 +1,44 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Plus, Pencil, Trash2, ArrowUpRight } from 'lucide-react';
+import { requestKey, message } from '../utils/api';
+import { useDraftSave } from '../hooks/useDraft';
+import { Inbox } from '../components/Invitations';
 import { useWorkspace, useDelayed } from '../hooks/data';
 import { Empty, ProjectIcon, Status, SearchField, Faces } from '../components/Kit';
 import { pathFor, statuses } from '../utils/config';
+
+function FirstProject({ visible }) {
+  const { open } = useWorkspace();
+  const go = useNavigate();
+  const [busy, save] = useDraftSave();
+  const [send] = useState(requestKey);
+  const [error, report] = useState('');
+  if (!visible && !busy) return null;
+  function sample() {
+    report('');
+    save(
+      () => send('post', '/projects/sample', {}),
+      (project) => go(pathFor(project)),
+      (err) => report(message(err))
+    );
+  }
+  return (
+    <section className="get-started">
+      <h2>Create your first project</h2>
+      <p>Start with your own work or try a private board with four fictional issues. Delete the sample whenever you like.</p>
+      <div className="actions">
+        <button className="btn primary" disabled={busy} onClick={() => open({ type: 'project', thenIssue: true })}>
+          Start empty
+        </button>
+        <button className="btn" disabled={busy} onClick={sample}>
+          {busy ? 'Creating sample…' : 'Try a sample project'}
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
 
 export default function Projects({ dashboard = false }) {
   const { projects, user, open } = useWorkspace();
@@ -15,16 +50,18 @@ export default function Projects({ dashboard = false }) {
     <div className="directory">
       <div className={dashboard ? 'cover' : 'page-heading'}>
         <h1>{dashboard ? 'Welcome, ' + user.name.split(' ')[0] : 'Projects'}</h1>
-        {dashboard ? (
+        {projects.length > 0 && (dashboard ? (
           <p>Here’s where your projects stand.</p>
         ) : (
           <button className="btn" onClick={add}>
             <Plus size={16} />
             New project
           </button>
-        )}
+        ))}
       </div>
-      {dashboard && (
+      <Inbox />
+      <FirstProject visible={!projects.length} />
+      {dashboard && projects.length > 0 && (
         <div className="totals">
           {Object.keys(statuses).map((k) => (
             <div key={k}>
@@ -34,7 +71,7 @@ export default function Projects({ dashboard = false }) {
           ))}
         </div>
       )}
-      <div className="page-heading">
+      {projects.length > 0 && <div className="page-heading">
         {dashboard && <h2>Projects</h2>}
         <SearchField value={text} set={set} placeholder="Search projects" />
         {dashboard && (
@@ -43,7 +80,7 @@ export default function Projects({ dashboard = false }) {
             New project
           </button>
         )}
-      </div>
+      </div>}
       {shown.map((p) => {
         const total = Object.values(p.counts).reduce((a, b) => a + b, 0);
         const done = p.counts.done || 0;
@@ -56,7 +93,7 @@ export default function Projects({ dashboard = false }) {
                   {p.name}
                   <ArrowUpRight size={15} />
                 </h3>
-                <p>{p.description || 'No description yet.'}</p>
+                <p>{p.sample && 'Private sample · '}{p.description || 'No description yet.'}</p>
               </div>
               <Faces members={p.members} size={27} />
               <div className="progress">
@@ -87,11 +124,11 @@ export default function Projects({ dashboard = false }) {
           </article>
         );
       })}
-      {!shown.length && (
+      {!shown.length && projects.length > 0 && (
         <Empty
-          title={search ? 'No matching projects' : 'Create your first project'}
-          label={search ? 'Clear search' : 'New project'}
-          action={search ? () => set('') : add}
+          title="No matching projects"
+          label="Clear search"
+          action={() => set('')}
         />
       )}
     </div>
