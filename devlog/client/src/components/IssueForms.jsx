@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link2, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useDraft, useDraftSave } from '../hooks/useDraft';
+import { when } from '../utils/handoff';
 import { useWorkspace } from '../hooks/data';
 import Relations from './Relations';
 import { columns, labelsOf, tags } from '../utils/workflow';
@@ -412,8 +413,26 @@ export function IssueDrawer({ id, close }) {
             <span>Due date</span>
             <time>{issue.due || 'No due date'}</time>
             <span>Reporter</span>
-            <strong>{issue.reporter?.name || 'Unknown'}</strong>
+            <strong>
+              {issue.reporterMapped === false ? (issue.sourceReporter || 'Unmapped') + ' · Jira' : issue.reporter?.name || 'Unknown'}
+            </strong>
           </div>
+          {issue.originalKey && (
+            <details className="jira-origin">
+              <summary>Jira history · {issue.originalKey}</summary>
+              <p>Names and dates from the CSV are historical. They do not represent activity in DevLog.</p>
+              <dl>
+                <dt>Assignee</dt><dd>{issue.sourceAssignee || 'Unassigned'}</dd>
+                <dt>Reporter</dt><dd>{issue.sourceReporter || 'Unknown'}</dd>
+                {[['Created', issue.sourceCreated], ['Updated', issue.sourceUpdated], ['Resolved', issue.sourceResolved]]
+                  .map(([label, value]) => value && (
+                    <div key={label}>
+                      <dt>{label}</dt><dd><time dateTime={value}>{when(value)}</time></dd>
+                    </div>
+                  ))}
+              </dl>
+            </details>
+          )}
           <h2 className="issue-heading">Description</h2>
           <p className="copy">{issue.description || 'No description yet.'}</p>
         </>

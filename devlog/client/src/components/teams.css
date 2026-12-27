@@ -37,3 +37,11 @@
 .person .role-select select:not(:disabled) { cursor: pointer; }
 .team-note { font-size: 14px; color: var(--sub); }
 .invitation-list .actions { padding: 0; }
+.export-actions { flex-wrap: wrap; }
+.directory .page-heading:has([href="/imports"]) { flex-wrap: wrap; }
+@media (max-width: 460px) {
+  .directory .page-heading:has([href="/imports"]) h2 { flex-basis: 100%; }
+  .directory .project-row:has(.project-tools) { flex-wrap: wrap; }
+  .directory .project-row:has(.project-tools) a { flex: 1 0 100%; }
+  .directory .project-tools { margin-inline-start: auto; }
+}

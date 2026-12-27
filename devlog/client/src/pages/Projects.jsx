@@ -1,12 +1,18 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Pencil, Trash2, ArrowUpRight } from 'lucide-react';
+import { Plus, Pencil, Trash2, ArrowUpRight, FileInput, Download } from 'lucide-react';
+import ProjectExport from '../components/ProjectExport';
+import { canImport } from '../utils/transfer';
 import { requestKey, message } from '../utils/api';
 import { useDraftSave } from '../hooks/useDraft';
 import { Inbox } from '../components/Invitations';
 import { useWorkspace, useDelayed } from '../hooks/data';
 import { Empty, ProjectIcon, Status, SearchField, Faces } from '../components/Kit';
 import { pathFor, statuses } from '../utils/config';
+
+function ImportLink() {
+  return <Link className="btn" to="/imports"><FileInput size={15} /> Preview Jira CSV</Link>;
+}
 
 function FirstProject({ visible }) {
   const { open } = useWorkspace();
@@ -34,6 +40,7 @@ function FirstProject({ visible }) {
         <button className="btn" disabled={busy} onClick={sample}>
           {busy ? 'Creating sample…' : 'Try a sample project'}
         </button>
+        {!busy && <ImportLink />}
       </div>
       {error && <p role="alert">{error}</p>}
     </section>
@@ -42,6 +49,8 @@ function FirstProject({ visible }) {
 
 export default function Projects({ dashboard = false }) {
   const { projects, user, open } = useWorkspace();
+  const [exportId, selectExport] = useState(null);
+  const exporting = projects.find((p) => p._id === exportId && p.createdBy === user._id);
   const [text, set] = useState('');
   const search = useDelayed(text.trim().toLowerCase());
   const shown = projects.filter((p) => p.name.toLowerCase().includes(search));
@@ -74,6 +83,7 @@ export default function Projects({ dashboard = false }) {
       {projects.length > 0 && <div className="page-heading">
         {dashboard && <h2>Projects</h2>}
         <SearchField value={text} set={set} placeholder="Search projects" />
+        {canImport(projects, user) && <ImportLink />}
         {dashboard && (
           <button className="btn" onClick={add}>
             <Plus size={15} />
@@ -103,6 +113,10 @@ export default function Projects({ dashboard = false }) {
             </Link>
             {p.createdBy === user._id && (
               <div className="project-tools">
+                <button className="icon-btn" aria-label={'Export ' + p.name} title="Export project"
+                  onClick={() => selectExport(p._id)}>
+                  <Download />
+                </button>
                 <button
                   className="icon-btn"
                   aria-label={'Edit ' + p.name}
@@ -124,6 +138,7 @@ export default function Projects({ dashboard = false }) {
           </article>
         );
       })}
+      {exporting && <ProjectExport project={exporting} close={() => selectExport(null)} />}
       {!shown.length && projects.length > 0 && (
         <Empty
           title="No matching projects"

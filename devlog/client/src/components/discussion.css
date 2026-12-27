@@ -42,3 +42,16 @@
   color: var(--sub);
   margin-top: 4px;
 }
+.jira-origin {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.jira-origin summary { font-weight: 600; color: var(--active); cursor: pointer; }
+.jira-origin p, .jira-origin dl { margin-top: 10px; }
+.jira-origin dl { display: grid; grid-template-columns: 100px 1fr; gap: 6px 14px; }
+.jira-origin dl > div { display: contents; }
+.jira-origin dd { color: var(--ink); }
+.comment > svg { color: var(--sub); margin-inline: 5px; }
+.comment strong { overflow-wrap: anywhere; }

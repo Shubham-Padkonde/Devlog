@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Send } from 'lucide-react';
+import { FileText, Send } from 'lucide-react';
 import { useWorkspace } from '../hooks/data';
 import useContinuation from '../hooks/useContinuation';
 import { api, cache, get, message, requestKey } from '../utils/api';
@@ -16,9 +16,10 @@ function Entry({ item, project, highlighted }) {
   }, [highlighted]);
   return (
     <div className={'comment' + (highlighted ? ' mention-source' : '')} ref={source}>
-      <Avatar user={item.user} />
+      {item.imported ? <FileText size={18} aria-hidden="true" /> : <Avatar user={item.user} />}
       <div>
-        <strong>{item.user?.name || 'Former member'}</strong>
+        <strong>{item.imported ? item.sourceAuthor || 'Unknown Jira author' : item.user?.name || 'Former member'}</strong>
+        {item.imported && <small>Imported from Jira</small>}
         {item.createdAt && <small>{when(item.createdAt)}</small>}
         {!!item.mentions?.length && (
           <p className="mentioned">{item.mentions.map((id) => '@' + nameOf(project, id)).join(' · ')}</p>

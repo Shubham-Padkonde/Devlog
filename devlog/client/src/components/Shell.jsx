@@ -69,7 +69,7 @@ export default function Shell({ user, toggle, dark }) {
   });
   const projects = dashboard.data?.projects;
   const project = projects?.find((p) => p._id === projectId);
-  const title = routes.find((r) => r[0] === pathname)?.[2] || project?.name || 'DevLog';
+  const title = pathname === '/imports' ? 'Jira CSV' : routes.find((r) => r[0] === pathname)?.[2] || project?.name || 'DevLog';
   useEffect(() => {
     document.title = title + ' · DevLog';
   }, [title]);
