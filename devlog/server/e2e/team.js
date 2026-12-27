@@ -20,7 +20,7 @@ async function live(page) {
   await expect(page.locator('.live')).toHaveText('Live');
 }
 
-module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', options = {}) {
+module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', options = {}, { processImports } = {}) {
   let repl, app;
   const test = base.extend({
     team: async ({ browser }, use, testInfo) => {
@@ -76,7 +76,7 @@ module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', op
     process.env.MONGO_URI = repl.getUri('devlog_collaboration');
     await mongoose.connect(process.env.MONGO_URI);
     await require('../services/db').initialize();
-    app = await require('../app').createApp({ redisUrl: '' });
+    app = await require('../app').createApp({ redisUrl: '', processImports });
     await new Promise((resolve) => app.server.listen(port, '127.0.0.1', resolve));
   });
   test.afterAll(async () => {
