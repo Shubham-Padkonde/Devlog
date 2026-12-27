@@ -5,7 +5,7 @@ const gzip = promisify(require('node:zlib').gzip);
 const gunzip = promisify(require('node:zlib').gunzip);
 const { BSON } = require('mongoose').mongo;
 
-const names = ['users', 'projects', 'issues', 'sequences', 'receipts'];
+const { names, format, countsOf, unpack, registeredSchemas } = require('./recovery');
 const limit = 8 * 1024 * 1024;
 const header = Buffer.from('DevLog/1');
 const day = (date) => date.toISOString().slice(0, 10);
@@ -16,13 +16,14 @@ function keyOf(secret) {
 }
 
 async function capture(db, date) {
+  registeredSchemas(); // Never report success after accidentally omitting a new application collection.
   return db.client.withSession((session) =>
     session.withTransaction(
       async () => {
-        const collections = {};
+        const records = {};
         let bytes = 0;
         for (const name of names) {
-          const rows = (collections[name] = []);
+          const rows = (records[name] = []);
           // Preserve BSON types, including IDs, timestamps and password hashes.
           const cursor = db.collection(name).find({}, { session, raw: true, batchSize: 100 });
           for await (const row of cursor) {
@@ -31,9 +32,10 @@ async function capture(db, date) {
             rows.push(row);
           }
         }
-        const data = BSON.serialize({ source: db.databaseName, createdAt: date, collections });
+        const counts = countsOf(records);
+        const data = BSON.serialize({ format, source: db.databaseName, createdAt: date, counts, records });
         if (data.length > limit) throw Error('Snapshot size limit exceeded');
-        return data;
+        return { data, counts };
       },
       { readConcern: { level: 'snapshot' }, readPreference: 'primary', timeoutMS: 45000 }
     )
@@ -58,17 +60,15 @@ async function open(archive, secret) {
   return gunzip(compressed, { maxOutputLength: limit });
 }
 
-async function snapshot(db, secret, date = new Date()) {
+async function snapshot(db, secret, date = new Date(), log) {
   const store = db.client.db(db.databaseName + '_backups').collection('snapshots');
   const stamp = day(date);
   const previous = await store.findOne({ _id: 'latest' });
   if (previous) await open(previous.archive, secret); // Reject accidental key rotation before a write.
-  const data = await capture(db, date);
+  const { data, counts } = await capture(db, date);
   const archive = await seal(data, secret);
-  const counts = Object.fromEntries(
-    Object.entries(BSON.deserialize(data).collections).map(([name, docs]) => [name, docs.length])
-  );
-  const record = { createdAt: date, archive, counts };
+  const size = { bytes: data.length, remainingBytes: limit - data.length };
+  const record = { createdAt: date, archive, counts, ...size };
   const majority = { writeConcern: { w: 'majority' } };
 
   // Keep the first point of the UTC day. A deployment or edit never replaces it.
@@ -95,6 +95,8 @@ async function snapshot(db, secret, date = new Date()) {
     .skip(14)
     .toArray();
   if (stale.length) await store.deleteMany({ _id: { $in: stale.map((r) => r._id) } }, majority);
+  if (data.length >= 0.8 * limit) log?.warn?.(size, 'DevLog snapshot at or above 80% capacity');
+  log?.info({ counts, ...size }, 'DevLog snapshot verified');
   return counts;
 }
 
@@ -105,13 +107,11 @@ async function readDaily(db, secret, stamp) {
   const row = await store.findOne({ _id: stamp }, { maxTimeMS: 8000 });
   if (!row || day(row.createdAt) !== stamp) throw Error('Missing daily snapshot');
   if (Buffer.from(row.archive, 'base64').toString('base64') !== row.archive) throw Error('Invalid encoding');
-  const data = BSON.deserialize(await open(row.archive, secret));
+  const data = unpack(await open(row.archive, secret));
   if (
     data.source !== db.databaseName ||
     data.createdAt.getTime() !== row.createdAt.getTime() ||
-    !names.every((name) =>
-      Array.isArray(data.collections[name]) && data.collections[name].length === row.counts[name]
-    )
+    !data.expected.every((name) => data.records[name].length === row.counts[name])
   ) throw Error('Snapshot metadata mismatch');
   return row.archive;
 }
@@ -126,10 +126,9 @@ function schedule({ db, secret, server, log, interval = 60000, clock = () => new
     const now = clock();
     if (!dirty && day(now) === lastDay) return;
     dirty = false;
-    active = snapshot(db, secret, now)
-      .then((counts) => {
+    active = snapshot(db, secret, now, log)
+      .then(() => {
         lastDay = day(now);
-        log.info({ counts }, 'DevLog snapshot verified');
       })
       .catch((err) => {
         dirty = true;
