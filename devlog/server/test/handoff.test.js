@@ -183,6 +183,9 @@ test('catch-up acknowledges only displayed events, never closes reviews or moves
 test('long absences drain oldest first without gaps and a cursor is scoped to its project', async () => {
   for (let i = 0; i < 22; i++) await post(priya, issue + '/comments', { text: 'Note ' + i }).expect(200);
   const [first] = (await today()).updates;
+  const lastId = (await Activity.findOne({ project: first.project }).sort('-revision')).id;
+  await post(alex, project + '/seen', { eventId: lastId }).expect(409);
+  assert.deepEqual((await today()).updates, [first]);
   assert.equal(first.events.length, 20);
   assert.equal(first.more, true);
   const other = (await post(alex, 'projects', { name: 'Unrelated' }).expect(201)).body;

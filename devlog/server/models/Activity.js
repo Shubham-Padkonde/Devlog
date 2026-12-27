@@ -27,4 +27,5 @@ const schema = new mongoose.Schema({
 
 schema.index({ project: 1, revision: 1, sequence: 1 }, { unique: true });
 schema.index({ project: 1, issue: 1, revision: -1, sequence: -1 });
+schema.index({ project: 1, status: 1, at: 1 }, { partialFilterExpression: { status: 'done' } });
 module.exports = mongoose.model('Activity', schema);

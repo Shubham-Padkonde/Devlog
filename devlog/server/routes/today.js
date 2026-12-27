@@ -92,17 +92,31 @@ async function today(req, res) {
 async function seen(req, res) {
   const { eventId } = z.strictObject({ eventId: id }).parse(req.body);
   const user = req.user._id;
-  await snapshot(async (session) => {
-    const project = await projectFor(req.user, req.params.id, false, session);
-    const event = await Activity.findOne({ _id: eventId, project: project._id, actor: { $ne: user } })
+  await mongoose.connection.transaction(async (session) => {
+    const project = await Project.findOne({ _id: id.parse(req.params.id), members: user })
+      .select('+seenBy').session(session);
+    if (!project) fail(404, 'Project unavailable');
+    const scope = { project: project._id, actor: { $ne: user } };
+    const event = await Activity.findOne({ ...scope, _id: eventId })
       .select('revision sequence').session(session);
     if (!event) fail(404, 'Update unavailable. Refresh Today.');
-    // MongoDB compares these ordered pairs by revision, then sequence. $max
-    // makes a retry or an older tab harmless. Never acknowledge "now".
+    const previous = project.seenBy?.get(String(user));
+    if (previous) {
+      if (event.revision < previous.revision ||
+          (event.revision === previous.revision && event.sequence <= previous.sequence)) return;
+      scope.$or = [
+        { revision: { $gt: previous.revision } },
+        { revision: previous.revision, sequence: { $gt: previous.sequence } },
+      ];
+    }
+    // A newer ID from a waiting card must never skip unseen pages. Retrying
+    // the transaction after a competing save re-reads the cursor and access.
+    const page = await Activity.find(scope).select('_id').sort(order).limit(pageSize).session(session);
+    if (!page.some((row) => row._id.equals(event._id))) fail(409, 'Read earlier updates first.');
     await Project.updateOne({ _id: project._id, members: user }, {
-      $max: { ['seenBy.' + user]: { revision: event.revision, sequence: event.sequence } },
+      $set: { ['seenBy.' + user]: { revision: event.revision, sequence: event.sequence } },
     }, { session, timestamps: false });
-  });
+  }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
   req.io.to('user:' + user).emit('seen');
   res.sendStatus(204);
 }
