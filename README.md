@@ -14,6 +14,14 @@ Open **Projects → Preview Jira CSV** as an owner. Try the [fictional Orbit sam
 
 [Walkthrough, screenshots, compatibility and benchmarks](docs/transfer.md) · [Recovery and capacity limits](docs/operations.md#jira-transfer-storage-and-recovery)
 
+## Plan a sprint or a release
+
+Kanban stays on by default. A project owner can open **Planning → Enable sprints** to order a backlog, estimate work and set a team capacity. Use **Reports** to trace commitment, delivery and carryover back to individual issues. **Releases** works independently of sprints. A release shows the current scope, blockers, target date and linked draft notes.
+
+[Planning guide](docs/planning.md) · [Metric definitions](docs/delivery.md) · [Release milestones](docs/releases.md) · [Migration and rollback](docs/operations.md#sprint-and-release-storage)
+
+![Closed sprint with eight commitments and two items carried over](docs/planning/report.png)
+
 ## Working with a team
 
 Start empty or try a removable private sample. Press **C** and enter a title. Expand **Details** for type, status, assignment, labels, priority and deadline. Use **Ctrl/Cmd K** to find work or run a command. Use **/** for the current board. Pin a personal view or save a filter for the project and copy its link. Everyone opening that link still needs access.
