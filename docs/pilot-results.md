@@ -45,6 +45,8 @@ The software cases inject errors on purpose. The pilot's failed offline save and
 
 Axe-core 4.14.1 reported zero violations across 18 captured states on this local pass. Six cover onboarding and Inbox, two cover Today, four cover commands, drafts and navigation, and six cover GitHub and issue development. Separate browser checks cover keyboard commands, focus, narrow screens, high zoom, conflict recovery and access loss. Screenshots were visually inspected. This is not WCAG certification. Real keyboard-only task observation, screen readers, physical devices and other browser engines remain untested.
 
+A follow-up pass covered Dashboard, Projects, Team, Today, My issues, Inbox, imports, board, issue details, planning and engineering at 320 CSS pixels and at 1440 pixels with 200% CSS content zoom. After fixing 22 pixels of horizontal overflow on Dashboard, all 22 checks passed the selected WCAG A and AA rules with no page or open-dialog overflow. These checks supplement the 18 states above. CSS magnification exercises a wide viewport with less usable space. It does not simulate every browser zoom or text setting.
+
 ## Integrated performance rehearsal
 
 Local Node 24, MongoDB 8.0.12 disposable replica sets, loopback HTTP and headless Chromium. Measurements below use fresh fixtures sequentially on the same shared runner. The 20-sample series exclude one warm-up. Percentiles use the nearest rank, with the middle pair averaged for the engineering test's median. Bytes are decoded JSON sizes unless otherwise stated. The engineering fixture uses a loopback provider.
@@ -90,6 +92,8 @@ TEST_REDIS_URL=redis://127.0.0.1:6379/4 TEST_BACKUP=1 node --test test/backup.te
 export M6_AXE_PATH=/absolute/path/to/axe.min.js
 export TODAY_AXE_PATH="$M6_AXE_PATH" ENGINEERING_AXE_PATH="$M6_AXE_PATH" PILOT_AXE_PATH="$M6_AXE_PATH"
 npm run e2e -- --workers=2
+# Repeat the Dashboard regression and add the optional 22-screen audit.
+REFLOW_AXE_PATH="$M6_AXE_PATH" npm run e2e -- e2e/reflow.spec.js --workers=1
 bash ../ops/test-release.sh
 node --test test/engineering-load.test.js
 TODAY_TIMINGS=1 PILOT_LOAD=1 npm run e2e -- e2e/inbox-load.spec.js e2e/sprint-turnover.spec.js e2e/today-load.spec.js --workers=1

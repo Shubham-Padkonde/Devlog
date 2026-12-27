@@ -1576,16 +1576,6 @@ select {
     height: 58px;
     gap: 10px;
   }
-  .topbar kbd,
-  .bread > :not(strong),
-  .bread:before {
-    display: none;
-  }
-  .topbar .btn {
-    font-size: 12.5px;
-    padding: 0 10px;
-    gap: 4px;
-  }
   .page {
     padding-top: 16px;
   }
@@ -1710,10 +1700,6 @@ select {
   .page-heading {
     flex-wrap: wrap;
   }
-  .directory > .page-heading .search {
-    flex: 1 0 100%;
-    order: 1;
-  }
   .page-heading .search {
     width: auto;
     flex: 1;
@@ -1741,20 +1727,7 @@ select {
   .person small {
     font-size: 11px;
   }
-  .totals {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    row-gap: 20px;
-  }
-  .totals > div:nth-child(3) {
-    border: none;
-  }
-  .totals strong {
-    font-size: 23px;
-  }
-  .totals .status {
-    font-size: 13px;
-  }
+
   .dialog-body {
     padding: 19px;
     gap: 15px;
@@ -1828,6 +1801,40 @@ select {
   .page .controls .search { min-width: 0; flex: 1 1 auto; }
   .page .row .card-tags { display: none; }
   .topbar .command-trigger span { display: none; }
+}
+@container (max-width: 680px) {
+  .topbar kbd,
+  .bread > :not(strong),
+  .bread:before {
+    display: none;
+  }
+  .topbar .btn {
+    font-size: 12.5px;
+    padding: 0 10px;
+    gap: 4px;
+  }
+  .totals {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 20px;
+  }
+  .totals > div:nth-child(3) {
+    border: none;
+  }
+  .totals strong {
+    font-size: 23px;
+  }
+  .totals .status {
+    font-size: 13px;
+  }
+  .directory > .page-heading { flex-wrap: wrap; }
+  .directory > .page-heading .search { flex: 1 0 100%; order: 1; }
+}
+@media (min-width: 901px) {
+  @container (max-width: 600px) {
+    .topbar { gap: 8px; padding-inline: 12px; }
+    .totals > div { padding-inline: 16px; }
+  }
 }
 
 .issue-development summary {
