@@ -13,7 +13,9 @@ export default function Reviews({ issue, busy, save }) {
   const closed = pages.items.filter((r) => r.status !== 'open');
   const pending = new Set(issue.openReviewers ?? open.map((r) => r.reviewer));
   const closedTotal = (issue.reviewTotal ?? pages.items.length) - pending.size;
-  const eligible = project.members.filter((m) => canEdit(project,m) && m._id !== user._id && !pending.has(m._id));
+  const eligible = project.members.filter(
+    (m) => canEdit(project, m) && m._id !== user._id && !pending.has(m._id)
+  );
   const reviewer = eligible.find((m) => m._id === selected)?._id || '';
   const url = '/issues/' + issue._id + '/reviews';
   const expectedVersion = issue.__v;
@@ -94,32 +96,33 @@ export default function Reviews({ issue, busy, save }) {
           {more}
         </details>
       )}
-      {canEdit(project,user) && (eligible.length > 0 ? (
-        <div className="review-actions">
-          <select
-            aria-label="Reviewer"
-            disabled={busy}
-            value={reviewer}
-            onChange={(e) => select(e.target.value)}
-          >
-            <option value="">Choose a reviewer</option>
-            {eligible.map((m) => (
-              <option key={m._id} value={m._id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-          <button
-            className="btn"
-            disabled={busy || !reviewer}
-            onClick={() => save('post', url, { reviewer, expectedVersion }, () => select(''))}
-          >
-            Request review
-          </button>
-        </div>
-      ) : (
-        !open.length && <small>A review needs another project member.</small>
-      ))}
+      {canEdit(project, user) &&
+        (eligible.length > 0 ? (
+          <div className="review-actions">
+            <select
+              aria-label="Reviewer"
+              disabled={busy}
+              value={reviewer}
+              onChange={(e) => select(e.target.value)}
+            >
+              <option value="">Choose a reviewer</option>
+              {eligible.map((m) => (
+                <option key={m._id} value={m._id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn"
+              disabled={busy || !reviewer}
+              onClick={() => save('post', url, { reviewer, expectedVersion }, () => select(''))}
+            >
+              Request review
+            </button>
+          </div>
+        ) : (
+          !open.length && <small>A review needs another project member.</small>
+        ))}
     </section>
   );
 }

@@ -17,12 +17,14 @@ const schema = new mongoose.Schema({
     required: true,
     enum: [
       'project.created', 'project.edited', 'member.added', 'member.removed', 'member.role',
+      'issue.linked', 'issue.unlinked', 'issue.blocked', 'issue.unblocked',
       'issue.created', 'issue.edited', 'issue.assigned', 'issue.moved', 'issue.commented',
       'review.requested', 'review.approved', 'review.changes', 'review.cancelled',
     ],
   },
   at: { type: Date, required: true },
   status: String,
+  category: String,
   role: { type: String, enum: ['member', 'viewer'] },
 }, { versionKey: false });
 

@@ -3,7 +3,8 @@ import { Bookmark, Check, Pin, PinOff, SlidersHorizontal, Trash2, Copy } from 'l
 import { toast } from 'react-hot-toast';
 import { useWorkspace } from '../hooks/data';
 import { message, requestKey } from '../utils/api';
-import { priorities, statuses, labels, pathFor, canEdit } from '../utils/config';
+import { priorities, pathFor, canEdit } from '../utils/config';
+import { columns, labelsOf } from '../utils/workflow';
 import { Popover, Modal } from './Kit';
 import './views.css';
 
@@ -23,10 +24,8 @@ export function Filters({ filters, set, mine }) {
   const { project, projects } = useWorkspace();
   const options = mine ? projects : [project];
   const names = [...new Map(options.flatMap((p) => p.members.map((m) => [m._id, m.name])))];
-  const lanes = [...new Map(options.flatMap((p) =>
-    p.workflow?.length ? p.workflow.map((lane) => [lane.id, lane.name]) : Object.entries(statuses)
-  ))];
-  const tags = [...new Set(options.flatMap((p) => p.labels ?? labels))];
+  const lanes = [...new Map(options.flatMap((p) => columns(p).map((lane) => [lane.id, lane.name])))];
+  const tags = [...new Set(options.flatMap(labelsOf))];
   const count = Object.keys(filters).length;
   function change(key, value) {
     const next = { ...filters };

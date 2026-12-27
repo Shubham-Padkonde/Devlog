@@ -158,3 +158,25 @@ test('explicit mentions link to a single comment, respect private mute state and
   await owner.api.delete('/api/projects/' + project.id).send({ expectedRevision: revision }).expect(204);
   assert.equal(await Comment.countDocuments({ project: project._id }), 0);
 });
+
+test('mention cursors are private, stable on tied times and invalid after a mute', async () => {
+  const { issue, project } = await thread(0);
+  const createdAt = new Date();
+  const mentions = Array.from({ length: 22 }, (_, position) => ({
+    _id: new ObjectId(), project: project._id, issue: issue._id, user: owner.id,
+    mentions: [viewer.id], text: 'Follow up ' + position, position, createdAt,
+  }));
+  await Comment.insertMany(mentions);
+  await Issue.updateOne({ _id: issue._id }, { $set: { commentCount: mentions.length } });
+  const first = (await viewer.api.get(inbox).expect(200)).body;
+  assert.equal(first.items.length, 20);
+  assert.ok(first.next);
+  const next = { cursor: first.next };
+  const tail = (await viewer.api.get(inbox).query(next).expect(200)).body;
+  assert.equal(tail.next, null);
+  assert.deepEqual([...first.items, ...tail.items].map((item) => item._id),
+    mentions.toReversed().map((item) => String(item._id)));
+  await member.api.get(inbox).query(next).expect(409);
+  await viewer.api.put(inbox + '/' + project.id).send({ muted: true }).expect(204);
+  await viewer.api.get(inbox).query(next).expect(409);
+});

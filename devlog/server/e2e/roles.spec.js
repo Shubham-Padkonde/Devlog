@@ -42,7 +42,13 @@ test('live in-app invitations support decline, revoke, acceptance, role changes 
   async function invite() {
     await button(owner, 'Invite').click();
     await expect(dialog).toContainText('No email will be sent');
-    await field(dialog, 'Account email').fill(credentials.email);
+    const email = field(dialog, 'Account email');
+    await email.fill(credentials.email);
+    expect(await email.evaluate((el) => {
+      const outer = el.parentElement.getBoundingClientRect();
+      const inner = el.getBoundingClientRect();
+      return outer.top <= inner.top && outer.bottom >= inner.bottom;
+    })).toBe(true);
     await dialog.getByRole('combobox', { name: 'Project role' }).selectOption('viewer');
     await button(dialog, 'Send invitation').click();
     await expect(dialog).toHaveCount(0);
@@ -64,6 +70,12 @@ test('live in-app invitations support decline, revoke, acceptance, role changes 
   await button(inbox, 'Accept').click();
   await expect(page.getByRole('heading', { name: team.project.name })).toBeVisible();
   await expect(page.getByText('Viewer', { exact: true })).toBeVisible();
+  await page.goto(url + '/dashboard');
+  await button(page, 'Search and commands').click();
+  const palette = page.getByRole('dialog', { name: 'Search and commands' });
+  await expect(palette.getByRole('option', { name: /Go to Today/ })).toBeVisible();
+  await expect(palette.getByRole('option', { name: /Create an issue/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.goto(team.link);
   const drawer = page.getByRole('dialog');
   await expect(drawer).toContainText(team.issue.title);
@@ -72,6 +84,8 @@ test('live in-app invitations support decline, revoke, acceptance, role changes 
   await expect(drawer.locator('textarea')).toHaveCount(0);
   await button(drawer, 'Close').click();
   await expect(page.getByText('View only', { exact: true })).toBeVisible();
+  for (const action of ['Select issues', 'Workflow', 'Invite', 'Add issue'])
+    await expect(button(page, action)).toHaveCount(0);
   await page.keyboard.press('c');
   await expect(drawer).toHaveCount(0);
   await owner.goto(url + '/team');

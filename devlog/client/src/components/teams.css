@@ -30,7 +30,7 @@
 }
 .invite-row small { margin-top: 4px; }
 .invite-fields .search { margin: 0; }
-.invite-fields label { display: grid; gap: 6px; }
+.invite-fields label:not(.search) { display: grid; gap: 6px; }
 .dialog-body > .invitation-list { margin: 0; }
 .person > .role-select { display: flex; margin-left: auto; }
 .person .role-select select { font-size: 13px; padding: 7px; }

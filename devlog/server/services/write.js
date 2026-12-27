@@ -18,8 +18,10 @@ async function history({ project, events = [], deletedProject, deletedIssue }, a
     await Activity.deleteMany(filter, { session });
     await Review.deleteMany(filter, { session });
     await Comment.deleteMany(filter, { session });
-    if (deletedProject) await SavedView.deleteMany(filter, { session });
-    return;
+    if (deletedProject) {
+      await SavedView.deleteMany(filter, { session });
+      return;
+    }
   }
   if (!events.length) return;
   const at = new Date();

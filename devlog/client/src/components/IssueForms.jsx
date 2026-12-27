@@ -4,13 +4,15 @@ import { Link2, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useDraft, useDraftSave } from '../hooks/useDraft';
 import { useWorkspace } from '../hooks/data';
-import { statuses, priorities, labels, pathFor, canEdit } from '../utils/config';
+import Relations from './Relations';
+import { columns, labelsOf, tags } from '../utils/workflow';
+import { priorities, pathFor, canEdit } from '../utils/config';
 import { get, message, refresh, requestKey } from '../utils/api';
 import Discussion from './Discussion';
 import Reviews from './Reviews';
 import { Modal, Avatar, Conflicts, Failure, Skeleton, Priority, Tag } from './Kit';
 
-function Fields({ draft, update, members, create }) {
+function Fields({ draft, update, members, project, create }) {
   const bind = (name) => ({
     value: draft[name] || '',
     onChange: (e) => update(name, name === 'assignee' ? e.target.value || null : e.target.value),
@@ -30,7 +32,7 @@ function Fields({ draft, update, members, create }) {
           <label>
             Status
             <select {...bind('status')}>
-              {Object.entries(statuses).map(([k, v]) => (
+              {columns(project).map(({ id: k, name: v }) => (
                 <option key={k} value={k}>
                   {v}
                 </option>
@@ -65,11 +67,10 @@ function Fields({ draft, update, members, create }) {
           </select>
         </label>
         <label>
-          Label
-          <select {...bind('label')}>
-            <option value="">No label</option>
-            {labels.map((l) => (
-              <option key={l}>{l}</option>
+          Type
+          <select {...bind('type')}>
+            {['Task', 'Bug', 'Story', 'Epic'].map((type) => (
+              <option key={type}>{type}</option>
             ))}
           </select>
         </label>
@@ -78,30 +79,62 @@ function Fields({ draft, update, members, create }) {
           <input type="date" {...bind('due')} />
         </label>
       </div>
+      <div role="group" aria-label="Labels" className="issue-labels">
+        <span>Labels</span>
+        {labelsOf(project).map((label) => {
+          const selected = (draft.labels || []).includes(label);
+          return (
+            <button
+              type="button"
+              className="btn"
+              aria-pressed={selected}
+              key={label}
+              onClick={() =>
+                update(
+                  'labels',
+                  selected ? draft.labels.filter((l) => l !== label) : [...(draft.labels || []), label]
+                )
+              }
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
     </>
   );
   return (
     <>
       <label>
         Title
-        <input
-          data-focus
-          required
-          maxLength={200}
-          placeholder="What needs to be done?"
-          {...bind('title')}
-        />
+        <input data-focus required maxLength={200} placeholder="What needs to be done?" {...bind('title')} />
       </label>
-      {create ? <details className="issue-details"><summary>Details</summary>{details}</details> : details}
+      {create ? (
+        <details className="issue-details">
+          <summary>Details</summary>
+          {details}
+        </details>
+      ) : (
+        details
+      )}
     </>
   );
 }
 export function CreateIssue({ initial, close }) {
   const { projects: all, user } = useWorkspace();
-  const projects = all.filter(p => canEdit(p,user));
+  const projects = all.filter((p) => canEdit(p, user));
   const [projectId, select] = useState(initial.p?._id || projects[0]?._id);
   const project = projects.find((p) => p._id === projectId);
-  const [draft, update] = useState({ priority: 'medium', status: initial.status || 'backlog', title: '' });
+  const firstStatus = (p, key) =>
+    columns(p).find((c) => c.id === key)?.id ||
+    columns(p).find((c) => c.category === 'backlog')?.id ||
+    columns(p)[0].id;
+  const [draft, update] = useState({
+    priority: 'medium',
+    type: 'Task',
+    status: firstStatus(project, initial.status),
+    title: '',
+  });
   const [busy, save] = useDraftSave(close);
   const [error, report] = useState('');
   const [send] = useState(requestKey);
@@ -137,7 +170,12 @@ export function CreateIssue({ initial, close }) {
               value={projectId}
               onChange={(e) => {
                 select(e.target.value);
-                update({ ...draft, assignee: null });
+                update({
+                  ...draft,
+                  assignee: null,
+                  labels: [],
+                  status: firstStatus(projects.find((p) => p._id === e.target.value)),
+                });
               }}
             >
               {projects.map((p) => (
@@ -150,7 +188,8 @@ export function CreateIssue({ initial, close }) {
           <Fields
             draft={draft}
             update={(name, value) => update({ ...draft, [name]: value })}
-            members={project.members.filter(m=>canEdit(project,m))}
+            project={project}
+            members={project.members.filter((m) => canEdit(project, m))}
             create
           />
           {error && <p role="alert">{error}</p>}
@@ -192,7 +231,8 @@ export function IssueDrawer({ id, close }) {
     description: issue?.description || '',
     due: issue?.due || '',
     priority: issue?.priority,
-    label: issue?.label || '',
+    labels: issue ? tags(issue) : [],
+    type: issue?.type || 'Task',
     assignee: issue?.assignee?._id || null,
   });
   const [copy, setCopy] = useState(false);
@@ -202,11 +242,15 @@ export function IssueDrawer({ id, close }) {
   const [send] = useState(requestKey);
   function save(method, endpoint, body, done, request = send) {
     report('');
-    run(() => request(method, endpoint, body), done, (e) => {
-      if (method === 'delete' && e.response?.status === 409) confirm(null);
-      report(message(e));
-      refresh();
-    });
+    run(
+      () => request(method, endpoint, body),
+      done,
+      (e) => {
+        if (method === 'delete' && e.response?.status === 409) confirm(null);
+        report(message(e));
+        refresh();
+      }
+    );
   }
   async function copyLink() {
     try {
@@ -251,7 +295,12 @@ export function IssueDrawer({ id, close }) {
           }}
         >
           <fieldset disabled={busy}>
-            <Fields draft={editor.values} update={editor.change} members={project.members.filter(m=>canEdit(project,m))} />
+            <Fields
+              draft={editor.values}
+              update={editor.change}
+              project={project}
+              members={project.members.filter((m) => canEdit(project, m))}
+            />
             <Conflicts editor={editor} members={project.members} />
             {invalidAssignee && <p role="alert">This member left the project. Choose another assignee.</p>}
           </fieldset>
@@ -276,10 +325,12 @@ export function IssueDrawer({ id, close }) {
         <>
           <h1>{issue.title}</h1>
           <div className="issue-actions">
-            {!viewer && <button className="btn" disabled={busy} onClick={edit}>
-              <Pencil size={15} />
-              Edit
-            </button>}
+            {!viewer && (
+              <button className="btn" disabled={busy} onClick={edit}>
+                <Pencil size={15} />
+                Edit
+              </button>
+            )}
             <button className="btn" onClick={copyLink}>
               <Link2 size={16} />
               Copy link
@@ -336,7 +387,7 @@ export function IssueDrawer({ id, close }) {
                 })
               }
             >
-              {Object.entries(statuses).map(([k, v]) => (
+              {columns(project).map(({ id: k, name: v }) => (
                 <option key={k} value={k}>
                   {v}
                 </option>
@@ -349,10 +400,14 @@ export function IssueDrawer({ id, close }) {
               <Avatar user={issue.assignee} size={24} />
               {issue.assignee?.name || 'Unassigned'}
             </strong>
-            <span>Label</span>
+            <span>Type</span>
+            <span>{issue.type || 'Task'}</span>
+            <span>Labels</span>
             <div>
-              <Tag value={issue.label} />
-              {!issue.label && 'None'}
+              {tags(issue).map((l) => (
+                <Tag key={l} value={l} />
+              ))}
+              {!tags(issue).length && 'None'}
             </div>
             <span>Due date</span>
             <time>{issue.due || 'No due date'}</time>
@@ -364,6 +419,7 @@ export function IssueDrawer({ id, close }) {
         </>
       )}
       {error && <p role="alert">{error}</p>}
+      {!editing && <Relations issue={issue} save={save} busy={busy} readOnly={viewer} />}
       {!editing && <Reviews issue={issue} busy={busy} save={save} />}
       <div hidden={editing}>
         <Discussion issue={issue} busy={busy} save={save} readOnly={viewer} />

@@ -136,7 +136,7 @@ export default function Shell({ user, toggle, dark }) {
     .sort((a, b) => Number(stars.includes(b._id)) - Number(stars.includes(a._id)));
   const target = projects.find((p) => p._id === dialog?.p?._id);
   const close = () => open(null);
-  const workspace = { user, invitations, projects, project, create, open, star, stars, returnToTodayRef };
+  const workspace = { user, invitations, projects, project, create, canCreate, open, star, stars, returnToTodayRef };
   return (
     <Workspace.Provider value={workspace}>
       <div className={'shell ' + (collapsed ? 'collapsed ' : '') + (menu ? 'menu-open' : '')}>

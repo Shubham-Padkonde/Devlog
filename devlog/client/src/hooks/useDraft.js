@@ -39,19 +39,24 @@ export function useDraftSave(closeOnNavigate) {
 
 // Keep a snapshot for each field from the moment it became dirty. Untouched
 // fields always follow the latest server snapshot, including after a reconnect.
+function equal(a, b) {
+  return a === b || (Array.isArray(a) && Array.isArray(b) &&
+    a.length === b.length && a.every((item, i) => b[i] === item));
+}
+
 export function useDraft(server) {
   const [changes, setChanges] = useState({});
   const values = { ...server };
   const patch = {};
   const conflicts = [];
   for (const [name, { original, value }] of Object.entries(changes)) {
-    if (value === server[name]) continue;
+    if (equal(value, server[name])) continue;
     values[name] = patch[name] = value;
-    if (original !== server[name]) conflicts.push(name);
+    if (!equal(original, server[name])) conflicts.push(name);
   }
   function change(name, value) {
     const next = { ...changes };
-    if (server[name] === value) delete next[name];
+    if (equal(server[name], value)) delete next[name];
     else next[name] = { original: changes[name] ? changes[name].original : server[name], value };
     setChanges(next);
   }

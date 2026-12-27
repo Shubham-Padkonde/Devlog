@@ -15,9 +15,17 @@ const issueSchema = new mongoose.Schema(
     description: { type: String, default: '' },
     status: {
       type: String,
-      enum: ['backlog', 'in-progress', 'review', 'done'],
+      match: /^(backlog|in-progress|review|done|s-[0-9a-f]{24})$/,
       default: 'backlog',
     },
+    category: { type: String, enum: ['backlog', 'in-progress', 'review', 'done'] },
+    type: { type: String, enum: ['Bug', 'Task', 'Story', 'Epic'], default: 'Task' },
+    labels: { type: [String], default: undefined },
+    originalKey: String,
+    parent: mongoose.Schema.Types.ObjectId,
+    blockedBy: [mongoose.Schema.Types.ObjectId],
+    blockedSince: Date,
+    blockedMs: { type: Number, default: 0 },
     priority: {
       type: String,
       enum: ['low', 'medium', 'high', 'critical'],
@@ -49,7 +57,11 @@ issueSchema.statics.versionFields = (contentChanged) => {
   };
 };
 
-issueSchema.index({ project: 1, status: 1, order: 1 });
+issueSchema.index({ project: 1, status: 1, order: 1, _id: 1 });
+issueSchema.index({ project: 1, originalKey: 1 }, { partialFilterExpression: { originalKey: { $exists: true } } });
+issueSchema.index({ project: 1, blockedBy: 1 });
+issueSchema.index({ project: 1, parent: 1 });
+issueSchema.index({ project: 1, blockedSince: 1 });
 issueSchema.index({ project: 1, _id: -1 });
 issueSchema.index({ assignee: 1, project: 1, _id: -1 });
 module.exports = mongoose.model('Issue', issueSchema);

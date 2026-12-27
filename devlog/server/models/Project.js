@@ -18,6 +18,13 @@ const projectSchema = new mongoose.Schema(
     viewers: [{ type: ObjectId, ref: 'User' }],
     sample: { type: Boolean, default: false },
     invitations: { type: [invitation], select: false, default: undefined },
+    workflow: {
+      type: [new mongoose.Schema({
+        id: String, category: String, name: String, wip: Number,
+      }, { _id: false })],
+      default: undefined,
+    },
+    labels: { type: [String], default: undefined },
     revision: { type: Number, default: 0 },
     historyStartedAt: Date,
     // Private read cursors never travel with rosters, dashboards or socket notices.

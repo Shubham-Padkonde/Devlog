@@ -9,7 +9,23 @@ const { continuation, token } = require('../services/continuation');
 
 const pageSize = 20;
 const order = { revision: 1, sequence: 1 };
-const summary = { _id: 1, project: 1, title: 1, issueId: 1, status: 1 };
+const summary = { _id: 1, project: 1, title: 1, issueId: 1, status: 1, category: 1 };
+const completedStatus = [{ category: 'done' }, { category: null, status: 'done' }];
+const unfinished = { $nor: completedStatus };
+const complete = (issue) => (issue.category ?? issue.status) === 'done';
+
+// Resolve current blockers for this page together. Never follow a pointer to
+// another project, including when the viewer belongs to both projects.
+async function blockersFor(issues, session) {
+  const ids = issues.flatMap((issue) => issue.blockedBy || []);
+  const cards = ids.length ? await Issue.find({
+    _id: { $in: ids }, project: { $in: issues.map((issue) => issue.project) }, ...unfinished,
+  }).select({ ...summary, assignee: 1 }).lean().session(session) : [];
+  const byId = new Map(cards.map((card) => [String(card._id), card]));
+  return (issue) => complete(issue) ? [] : (issue.blockedBy || [])
+    .map((id) => byId.get(String(id)))
+    .filter((card) => card?.project.equals(issue.project));
+}
 const snapshot = (fn) => mongoose.connection.transaction(fn, { readConcern: { level: 'snapshot' } });
 
 // Resolve titles at read time. Never copy issue text or comments into history.
@@ -33,7 +49,7 @@ async function waitingPage(user, revisions, cursor, session) {
   const window = continuation(['waiting', user, scope], cursor);
   if (!projects.length) return { waiting: [] };
   const reviewMatch = { reviewer: user, status: 'open' };
-  const fields = { ...summary, assignee: 1, updatedAt: 1 };
+  const fields = { ...summary, assignee: 1, updatedAt: 1, blockedBy: 1 };
   const count = [{ $count: 'value' }];
   function sorted(rank) {
     return [
@@ -75,7 +91,7 @@ async function waitingPage(user, revisions, cursor, session) {
   const reviewTotal = reviews.count[0]?.value || 0;
   const first = reviews.rows || [];
   const [assigned] = await Issue.aggregate([
-    { $match: { project: { $in: projects }, assignee: user, status: { $ne: 'done' } } },
+    { $match: { project: { $in: projects }, assignee: user, ...unfinished } },
     { $project: fields },
     ...(reviewTotal ? [
       { $lookup: {
@@ -91,9 +107,11 @@ async function waitingPage(user, revisions, cursor, session) {
     } },
   ]).session(session);
   const { items, next } = window.page(first.concat(assigned.rows || []));
-  const waiting = items.map(({ issue: { assignee, ...issue }, ...item }) => ({
-    ...item, issue, assigned: issue.status !== 'done' && user.equals(assignee),
-  }));
+  const blockers = await blockersFor(items.map((item) => item.issue), session);
+  const waiting = items.map(({ issue: card, ...item }) => {
+    const { assignee, blockedBy, ...issue } = card;
+    return { ...item, issue, blockers: blockers(card), assigned: !complete(issue) && user.equals(assignee) };
+  });
   return { waiting, waitingNext: next, waitingTotal: reviewTotal + (assigned.count[0]?.value || 0) };
 }
 
@@ -175,18 +193,24 @@ async function handoff(req, res) {
     const from = new Date(to.getTime() - Number(hours) * 3600000);
     // Reopened work is excluded. Completing it twice still produces one line.
     const done = await Activity.distinct('issue', {
-      project: project._id, at: { $gte: from, $lte: to }, status: 'done',
+      project: project._id, at: { $gte: from, $lte: to }, $or: completedStatus,
       kind: { $in: ['issue.created', 'issue.moved'] },
     }).session(session);
-    const completed = await Issue.find({ project: project._id, _id: { $in: done }, status: 'done' })
+    const completed = await Issue.find({ project: project._id, _id: { $in: done }, $or: completedStatus })
       .select(summary).sort('issueId').lean().session(session);
+    const blocked = await Issue.find({
+      project: project._id, 'blockedBy.0': { $exists: true }, ...unfinished,
+    }).select({ ...summary, blockedBy: 1 }).sort('issueId').lean().session(session);
+    const sources = await blockersFor(blocked, session);
+    const blockers = blocked.flatMap(({ blockedBy, ...issue }) =>
+      sources({ ...issue, blockedBy }).map((blocker) => ({ issue, blocker })));
     const reviews = await Review.aggregate([
       { $match: { project: project._id, status: 'open' } },
       { $sort: { createdAt: 1, _id: 1 } }, ...source,
     ]).session(session);
     return {
       project: project._id, projectRevision: project.revision, historyStartedAt: project.historyStartedAt,
-      from, to, completed, reviews,
+      from, to, completed, reviews, blockers,
     };
   });
   res.json(result);

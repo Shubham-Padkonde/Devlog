@@ -14,7 +14,7 @@ import './today.css';
 
 const fromToday = { fromToday: true };
 function Waiting({ item, project, user }) {
-  const { issue, assigned, review, latest } = item;
+  const { issue, assigned, review, latest, blockers = [] } = item;
   return (
     <article className="waiting-row">
       <span className={'reason-icon' + (review ? ' review' : '')}>
@@ -33,6 +33,15 @@ function Waiting({ item, project, user }) {
               ? describe(latest, project, user) + '.'
               : 'Assigned to you.')}
         </p>
+        {blockers.map((card) => (
+          <p key={card._id}>
+            Blocked by{' '}
+            <Link to={issueLink(card)} state={fromToday}>
+              <span className="ticket">{card.issueId}</span> {card.title}
+            </Link>
+            {card.assignee && ' · ' + nameOf(project, card.assignee)}
+          </p>
+        ))}
         {latest && (
           <small>
             {(!review || latest.review !== review._id) &&
@@ -44,7 +53,7 @@ function Waiting({ item, project, user }) {
         )}
       </div>
       <Link className={'btn' + (review ? ' tinted' : '')} to={issueLink(issue)} state={fromToday}>
-        {review ? 'Review issue' : 'Open issue'} <ArrowUpRight size={15} />
+        {review ? 'Review issue' : latest?.kind === 'issue.unblocked' && !blockers.length ? 'Resume work' : 'Open issue'} <ArrowUpRight size={15} />
       </Link>
     </article>
   );

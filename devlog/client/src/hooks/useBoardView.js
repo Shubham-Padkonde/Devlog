@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { get } from '../utils/api';
@@ -24,8 +25,15 @@ export default function useBoardView(mine) {
   // Saved views are resolved afresh by the current member's authorization.
   const privateFields = state?.board?.scope === scope ? state.board : {};
   const { q: savedSearch, sort: savedSort, ...savedFilters } = active?.query || {};
-  const search = active ? savedSearch || '' : privateFields.search || '';
-  const delayed = useDelayed(search.trim());
+  const persisted = active ? savedSearch || '' : privateFields.search || '';
+  // Router updates may be deferred. Keep the controlled field synchronous
+  // while typing, then hand it back to history as soon as navigation catches up.
+  const [typing, edit] = useState(null);
+  if (typing && (typing.scope !== scope || typing.text === persisted)) edit(null);
+  const search = typing?.scope === scope ? typing.text : persisted;
+  const term = search.trim();
+  const delayed = useDelayed(useMemo(() => ({ scope, term }), [scope, term]));
+  const q = active || !term || delayed.scope !== scope ? term : delayed.term;
   const sort = savedSort || params.get('sort') || defaults.sort;
   const view = mine ? 'list' : active?.mode || (params.get('view') === 'list' ? 'list' : 'board');
   const filters = active
@@ -50,11 +58,14 @@ export default function useBoardView(mine) {
     change(query, { replace: !issue, state });
   }
   return {
-    view, sort, search, q: active ? search.trim() : delayed, filters, views, active, drawer,
+    view, sort, search, q, filters, views, active, drawer,
     pending: !!savedId && views.isPending,
     unavailable: !!savedId && !views.isPending && !active,
     show: (view) => update({ view }),
-    type: (search) => update({ search }, true),
+    type: (search) => {
+      edit({ scope, text: search });
+      update({ search }, true);
+    },
     set: (filters) => update({ filters }),
     order: (sort) => update({ sort }),
     reset: () => update({ filters: {}, search: '', sort: defaults.sort }),

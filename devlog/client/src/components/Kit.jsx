@@ -14,7 +14,7 @@ import {
   UserRound,
   ArrowRight,
 } from 'lucide-react';
-import { priorities, statuses } from '../utils/config';
+import { priorities, statuses, labels } from '../utils/config';
 
 const icons = { layers: Layers, box: Box, phone: Smartphone, pen: PenTool, globe: Globe, bolt: Zap };
 export function ProjectIcon({ icon = 'layers', size = 17 }) {
@@ -67,9 +67,9 @@ export function Faces({ members, size = 30 }) {
   );
 }
 
-export function Status({ value, iconOnly }) {
+export function Status({ value, iconOnly, name }) {
   return (
-    <span className={'status ' + value} title={statuses[value]}>
+    <span className={'status ' + value} title={name || statuses[value]}>
       {value === 'backlog' ? (
         <CircleDashed size={17} strokeWidth={2.4} />
       ) : value === 'done' ? (
@@ -83,7 +83,7 @@ export function Status({ value, iconOnly }) {
           />
         </svg>
       )}
-      {!iconOnly && statuses[value]}
+      {!iconOnly && (name || statuses[value])}
     </span>
   );
 }
@@ -113,7 +113,7 @@ export function Priority({ value }) {
   );
 }
 export function Tag({ value }) {
-  return value && <span className={'tag tag-' + value}>{value}</span>;
+  return value && <span className={labels.includes(value) ? 'tag tag-' + value : 'tag'}>{value}</span>;
 }
 export function Modal({ label, close, children, drawer = false, busy = false }) {
   const ref = useRef(null);
@@ -262,7 +262,7 @@ export function Conflicts({ editor, members = [] }) {
   function display(name, value) {
     if (name === 'assignee')
       return value ? members.find((m) => m._id === value)?.name || 'Former member' : 'Unassigned';
-    return value || 'Empty';
+    return (Array.isArray(value) ? value.join(', ') : value) || 'Empty';
   }
   return editor.conflicts.map((name) => (
     <section className="conflict" key={name} aria-label={'Resolve ' + name} aria-live="polite">

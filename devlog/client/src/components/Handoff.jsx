@@ -24,7 +24,15 @@ function linesFor(project, data) {
       ' requested a review from ' +
       nameOf(project, review.reviewer),
   }));
-  return [...completed, ...reviews];
+  const blockers = data.blockers.map(({ issue, blocker }) => ({
+    id: issue._id + '/' + blocker._id,
+    issue,
+    blocker,
+    group: 'Blocked work',
+    text: issue.title + ' is blocked by ' + blocker.issueId + ' ' + blocker.title +
+      (blocker.assignee ? ' · ' + nameOf(project, blocker.assignee) : ''),
+  }));
+  return [...completed, ...reviews, ...blockers];
 }
 
 function Draft({ project, data, loading, failed, verify }) {
@@ -49,8 +57,9 @@ function Draft({ project, data, loading, failed, verify }) {
   const content = [project.name, range, history];
   for (const [group, entries] of groups) {
     content.push('', group);
-    for (const { issue, id, text } of entries) {
+    for (const { issue, id, text, blocker } of entries) {
       content.push('• ' + issue.issueId + ' ' + (edits[id] ?? text), location.origin + issueLink(issue));
+      if (blocker) content.push('Blocker ' + blocker.issueId + ' ' + location.origin + issueLink(blocker));
     }
   }
   async function copy() {
@@ -78,7 +87,7 @@ function Draft({ project, data, loading, failed, verify }) {
   if (!lines.length)
     return (
       <div>
-        <p>No recorded completions in this period or open reviews.</p>
+        <p>No recorded completions in this period, open reviews or current blockers.</p>
         <small>{history}</small>
       </div>
     );
@@ -92,12 +101,17 @@ function Draft({ project, data, loading, failed, verify }) {
           {[...groups].map(([group, entries]) => (
             <section key={group}>
               <h3>{group}</h3>
-              {entries.map(({ issue, id, text }) => (
+              {entries.map(({ issue, id, text, blocker }) => (
                 <p key={id}>
                   <a href={issueLink(issue)} target="_blank" rel="noreferrer">
                     {issue.issueId}
                   </a>{' '}
                   {edits[id] ?? text}
+                  {blocker && (
+                    <> · <a href={issueLink(blocker)} target="_blank" rel="noreferrer">
+                      Open {blocker.issueId}
+                    </a></>
+                  )}
                 </p>
               ))}
             </section>
@@ -185,7 +199,7 @@ export default function Handoff({ project, select, close }) {
         </label>
       </div>
       <small>
-        Open reviews are current. Changing the project or period starts a new draft. Nothing is posted.
+        Open reviews and blockers are current. Changing the project or period starts a new draft. Nothing is posted.
       </small>
       {query.isPending && <Skeleton />}
       {query.isError && <Failure message="Unable to refresh the handoff." retry={query.refetch} />}

@@ -6,16 +6,16 @@ const Project = require('../models/Project');
 const Review = require('../models/Review');
 const { id, search, escape, fail, projectFor } = require('./access');
 
-const defaults = ['backlog', 'in-progress', 'review', 'done'];
+const { statusKey, categories: defaults, columns } = require('./workflow');
 const priorities = ['low', 'medium', 'high', 'critical'];
 const person = z.union([id, z.literal('me')]);
 const filters = z.strictObject({
   sort: z.enum(['manual', 'priority', 'due', 'new']).optional(),
-  status: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional(),
+  status: statusKey.optional(),
   priority: z.enum(priorities).optional(),
   assignee: z.union([person, z.literal('none')]).optional(),
   reviewer: person.optional(),
-  label: z.string().trim().min(1).max(60).optional(),
+  label: z.string().trim().min(1).max(30).optional(),
   type: z.enum(['Task', 'Bug', 'Story', 'Epic']).optional(),
   due: z.iso.date().optional(),
   blocked: z.enum(['yes', 'no', 'week']).optional(),
@@ -34,7 +34,7 @@ const projection = {
   commentCount: { $ifNull: ['$commentCount', { $size: { $ifNull: ['$comments', []] } }] },
 };
 function workflow(project) {
-  return project?.workflow?.length ? project.workflow.map((lane) => lane.id) : defaults;
+  return columns(project).map((lane) => lane.id);
 }
 
 async function buildFilter(params, projects, user, session, mine = false) {

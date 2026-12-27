@@ -76,13 +76,14 @@ export function useLive() {
   }, []);
   return state === 'Syncing' && synced ? 'Live' : state;
 }
-export function useIssues(projectId, filters) {
+export function useIssues(projectId, filters, board = false, enabled = true) {
   return useInfiniteQuery({
-    queryKey: ['issues', projectId, filters],
+    queryKey: ['issues', projectId, filters, board],
+    enabled,
     queryFn: async ({ pageParam, signal }) => {
       try {
         return await get(
-          projectId ? '/issues' : '/issues/mine',
+          board ? '/issues/board' : projectId ? '/issues' : '/issues/mine',
           { projectId, ...filters, cursor: pageParam },
           signal
         );

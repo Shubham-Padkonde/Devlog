@@ -8,6 +8,7 @@ const { projectFor, id, name, text, fail } = require('../services/access');
 const write = require('../services/write');
 
 router.use(require('./invitations'));
+router.put('/:id/workflow', require('./workflow'));
 router.post('/sample', require('./sample'));
 
 const fields = 'name avatar';

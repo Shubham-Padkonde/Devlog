@@ -4,13 +4,14 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Search, ArrowUpRight } from 'lucide-react';
 import { useWorkspace, useDelayed } from '../hooks/data';
 import { api } from '../utils/api';
-import { pathFor, canEdit } from '../utils/config';
+import { pathFor } from '../utils/config';
 import { Modal } from './Kit';
 import './views.css';
 
 function Palette({ recent, close }) {
-  const { project, projects, create, user } = useWorkspace();
+  const { projects, create, user, canCreate } = useWorkspace();
   const navigate = useNavigate();
+  const { pathname, search, state } = useLocation();
   const [value, type] = useState('');
   const term = value.trim();
   const q = useDelayed(term);
@@ -24,14 +25,23 @@ function Palette({ recent, close }) {
   const byId = new Map(projects.map((p) => [p._id, p]));
   const actions = [
     ['Go to Today', '/today'], ['Open My issues', '/my-issues'], ['Browse projects', '/projects'],
-    ...(!project || canEdit(project, user) ? [['Create an issue', () => create()]] : []),
+    ...(canCreate ? [['Create an issue', () => create()]] : []),
   ].filter(([label]) => label.toLowerCase().includes(term.toLowerCase()));
   const data = q === term && query.data;
+  function openIssue(issue) {
+    const target = pathFor(byId.get(issue.project));
+    if (target !== pathname) return navigate(target + '?issue=' + issue._id);
+    // Keep the current board's sort, filters, saved view and private search.
+    const params = new URLSearchParams(search);
+    params.delete('comment');
+    params.set('issue', issue._id);
+    navigate('?' + params, { state });
+  }
   const rows = [
     ...(data?.projects || []).filter((key) => byId.has(key)).map((key) =>
       ['Project', byId.get(key).name, pathFor(byId.get(key))]),
     ...(data?.issues || []).filter((i) => byId.has(i.project)).map((i) => [
-      i.issueId + ' · ' + byId.get(i.project).name, i.title, pathFor(byId.get(i.project)) + '?issue=' + i._id,
+      i.issueId + ' · ' + byId.get(i.project).name, i.title, () => openIssue(i),
     ]),
     ...actions.map(([label, run]) => ['Command', label, run]),
   ];

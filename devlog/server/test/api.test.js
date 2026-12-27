@@ -220,15 +220,15 @@ test('transactional same-column and cross-column moves, revision conflicts, pagi
   const ordered = async () =>
     (await Issue.find({ project: a._id, status: 'backlog' }).sort('order')).map((i) => [i.title, i.order]);
   assert.deepEqual(await ordered(), [
-    ['B', 0],
-    ['A', 1],
+    ['B', 1],
+    ['A', 1.5],
     ['C', 2],
   ]);
   await req(owner, 'post', url, { status: 'done', expectedRevision: 3 }).expect(409);
   await req(owner, 'post', url, { status: 'done', expectedRevision: 4 }).expect(200);
   assert.deepEqual(await ordered(), [
-    ['B', 0],
-    ['C', 1],
+    ['B', 1],
+    ['C', 2],
   ]);
   const list = 'issues?projectId=' + a._id + '&limit=2';
   const page = (await req(owner, 'get', list).expect(200)).body;

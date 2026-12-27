@@ -1,3 +1,5 @@
+import Workflow from '../components/Workflow';
+import Bulk from '../components/Bulk';
 import { useState } from 'react';
 import { useSearchParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd';
@@ -15,9 +17,10 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { useIssues, useWorkspace, } from '../hooks/data';
-import { message, requestKey, refresh } from '../utils/api';
-import { canEdit, dateText, statuses } from '../utils/config';
+import { useIssues, useWorkspace } from '../hooks/data';
+import { columns, tags } from '../utils/workflow';
+import { get, message, requestKey, refresh } from '../utils/api';
+import { canEdit, dateText } from '../utils/config';
 import {
   Avatar,
   Faces,
@@ -42,7 +45,13 @@ function Card({ issue, select }) {
         <Priority value={issue.priority} />
       </div>
       <h3>{issue.title}</h3>
-      <Tag value={issue.label} />
+      <div className="card-tags">
+        {issue.blockedSince && <strong>Blocked</strong>}
+        {issue.type && issue.type !== 'Task' && <span>{issue.type}</span>}
+        {tags(issue).map((l) => (
+          <Tag key={l} value={l} />
+        ))}
+      </div>
       <div className="meta">
         {issue.due && (
           <span title={'Due ' + issue.due}>
@@ -61,24 +70,41 @@ function Card({ issue, select }) {
     </div>
   );
 }
-function Column({ value, count, items, disabled, select }) {
+function Column({
+  value,
+  name,
+  category,
+  wip,
+  occupancy,
+  count,
+  items,
+  disabled,
+  select,
+  more,
+  load,
+  loading,
+  checkbox,
+}) {
   const { create, project, user } = useWorkspace();
-  const writable = canEdit(project,user);
+  const writable = canEdit(project, user);
   return (
-    <section className="column" aria-label={statuses[value]}>
+    <section className="column" aria-label={name}>
       <header>
         <h2>
-          <Status value={value} />
+          <Status value={category} name={name} />
         </h2>
         <span className="count">{count}</span>
-        {writable && <button
-          className="icon-btn"
-          aria-label={'Add issue to ' + statuses[value]}
-          onClick={() => create(value)}
-        >
-          <Plus />
-        </button>}
+        {writable && (
+          <button className="icon-btn" aria-label={'Add issue to ' + name} onClick={() => create(value)}>
+            <Plus />
+          </button>
+        )}
       </header>
+      {!!wip && occupancy > wip && (
+        <small className="wip">
+          Over work limit · {occupancy} of {wip}
+        </small>
+      )}
       <Droppable droppableId={value}>
         {(drop, state) => (
           <div
@@ -87,26 +113,29 @@ function Column({ value, count, items, disabled, select }) {
             {...drop.droppableProps}
           >
             {items.map((issue, index) => (
-              <Draggable draggableId={issue._id} index={index} key={issue._id} isDragDisabled={disabled}>
-                {(drag, snapshot) => (
-                  <div
-                    ref={drag.innerRef}
-                    {...drag.draggableProps}
-                    {...drag.dragHandleProps}
-                    role="button"
-                    tabIndex={0}
-                    className={'draggable ' + (snapshot.isDragging ? 'dragging' : '')}
-                    onKeyDown={(e) => {
-                      if (!e.defaultPrevented && e.key === 'Enter') {
-                        e.preventDefault();
-                        select(issue);
-                      }
-                    }}
-                  >
-                    <Card issue={issue} select={() => select(issue)} />
-                  </div>
-                )}
-              </Draggable>
+              <div key={issue._id} className="card-wrap">
+                {checkbox(issue)}
+                <Draggable draggableId={issue._id} index={index} isDragDisabled={disabled}>
+                  {(drag, snapshot) => (
+                    <div
+                      ref={drag.innerRef}
+                      {...drag.draggableProps}
+                      {...drag.dragHandleProps}
+                      role="button"
+                      tabIndex={0}
+                      className={'draggable ' + (snapshot.isDragging ? 'dragging' : '')}
+                      onKeyDown={(e) => {
+                        if (!e.defaultPrevented && e.key === 'Enter') {
+                          e.preventDefault();
+                          select(issue);
+                        }
+                      }}
+                    >
+                      <Card issue={issue} select={() => select(issue)} />
+                    </div>
+                  )}
+                </Draggable>
+              </div>
             ))}
             {drop.placeholder}
             {writable && !items.length && !state.isDraggingOver && (
@@ -118,28 +147,49 @@ function Column({ value, count, items, disabled, select }) {
           </div>
         )}
       </Droppable>
+      {more && (
+        <button className="btn lane-more" disabled={loading} onClick={load}>
+          {loading ? 'Loading…' : 'Load more ' + name + ' (' + items.length + ' of ' + count + ')'}
+        </button>
+      )}
     </section>
   );
 }
 
-function Rows({ issues, select, mine }) {
+function Rows({ issues, select, mine, checkbox }) {
   const { projects } = useWorkspace();
   const names = new Map(projects.map((p) => [p._id, p.name]));
   return (
     <div className="rows">
       {issues.map((issue) => (
-        <button className="row" key={issue._id} onClick={() => select(issue)}>
-          <Status value={issue.status} iconOnly />
-          <span className="ticket">{issue.issueId}</span>
-          <span className="row-title">
-            {issue.title}
-            {mine && <small>{names.get(issue.project)}</small>}
-          </span>
-          <Tag value={issue.label} />
-          <Priority value={issue.priority} />
-          <time>{dateText(issue.due)}</time>
-          <Avatar user={issue.assignee} size={25} />
-        </button>
+        <div className="card-wrap" key={issue._id}>
+          {checkbox(issue)}
+          <button className="row" onClick={() => select(issue)}>
+            <Status
+              value={issue.category || issue.status}
+              iconOnly
+              name={
+                columns(projects.find((p) => p._id === issue.project)).find((c) => c.id === issue.status)
+                  ?.name
+              }
+            />
+            <span className="ticket">{issue.issueId}</span>
+            <span className="row-title">
+              {issue.title}
+              {mine && <small>{names.get(issue.project)}</small>}
+            </span>
+            <div className="card-tags">
+              {issue.blockedSince && <strong>Blocked</strong>}
+              {issue.type && issue.type !== 'Task' && <span>{issue.type}</span>}
+              {tags(issue).map((l) => (
+                <Tag key={l} value={l} />
+              ))}
+            </div>
+            <Priority value={issue.priority} />
+            <time>{dateText(issue.due)}</time>
+            <Avatar user={issue.assignee} size={25} />
+          </button>
+        </div>
       ))}
     </div>
   );
@@ -147,25 +197,84 @@ function Rows({ issues, select, mine }) {
 
 const sorts = { manual: 'Manual order', priority: 'Priority', due: 'Due date', new: 'Newest first' };
 export default function Board({ mine = false }) {
-  const { project, star, stars, open, user, projects } = useWorkspace();
+  const { project, star, stars, open, user, create, canCreate } = useWorkspace();
   const [params] = useSearchParams();
   const { state } = useLocation();
   const go = useNavigate();
   const settings = useBoardView(mine);
-  const {view, show, search, type, q, filters, set, sort, order, reset, drawer}=settings;
+  const { view, show, search, type, q, filters, set, sort, order, reset, drawer } = settings;
   const [pending, optimistic] = useState(null);
   const [send] = useState(requestKey);
-  const query = useIssues(project?._id, { ...filters, sort, q: q || undefined });
+  const options = { ...filters, sort, q: q || undefined };
+  const board = view === 'board';
+  const query = useIssues(project?._id, options, board, !settings.pending && !settings.unavailable);
+  const first = query.data?.pages[0];
+  const scope = JSON.stringify([project?._id, view, options, canEdit(project, user)]);
+  const snapshot = scope + ':' + first?.revision;
+  const [extra, pages] = useState({ snapshot });
+  if (extra.snapshot !== snapshot) pages({ snapshot });
+  const [selection, choose] = useState(null);
+  if (selection && selection.scope !== scope) choose(null);
+  const selected = selection?.scope === scope ? selection.cards : null;
+  function checkbox(card) {
+    if (!selected) return null;
+    const checked = selected.some((c) => c._id === card._id);
+    return (
+      <input
+        type="checkbox"
+        aria-label={'Select ' + card.issueId}
+        checked={checked}
+        disabled={!checked && selected.length === 50}
+        onChange={() =>
+          choose({ scope, cards: checked ? selected.filter((c) => c._id !== card._id) : [...selected, card] })
+        }
+      />
+    );
+  }
+  async function load(lane, cursor) {
+    const update = (patch) =>
+      pages((old) => (old.snapshot === snapshot ? { ...old, [lane]: { ...old[lane], ...patch } } : old));
+    update({ loading: true });
+    try {
+      const data = await get('/issues/board', { ...options, projectId: project._id, lane, cursor });
+      if (data.revision === first.revision)
+        update({ items: [...(extra[lane]?.items || []), ...data.items], next: data.nextByLane[lane] });
+    } catch (error) {
+      toast.error(message(error));
+      await refresh();
+    } finally {
+      update({ loading: false });
+    }
+  }
   const filtered = !!(Object.keys(filters).length || q);
-  const locked = (!mine && !canEdit(project,user)) || filtered || !!search.trim() || sort !== 'manual' || query.hasNextPage || query.isError;
+  const locked =
+    !!selected ||
+    (!mine && !canEdit(project, user)) ||
+    filtered ||
+    !!search.trim() ||
+    sort !== 'manual' ||
+    query.isError;
   const counts = query.data?.pages[0]?.counts || {};
   const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
-  const items = pending || query.data?.pages.flatMap((p) => p.items) || [];
-  const groups = Object.keys(statuses).map((value) => ({
-    value,
-    count: pending ? items.filter((i) => i.status === value).length : counts[value] || 0,
-    items: items.filter((i) => i.status === value),
-  }));
+  const lanes = columns(project);
+  const items = pending || [
+    ...(query.data?.pages.flatMap((p) => p.items) || []),
+    ...lanes.flatMap((lane) => extra[lane.id]?.items || []),
+  ];
+  const groups = lanes.map(({ id: value, ...lane }) => {
+    const cursor = extra[value]?.items ? extra[value].next : first?.nextByLane?.[value];
+    const loaded = items.filter((i) => i.status === value);
+    return {
+      ...lane,
+      value,
+      items: loaded,
+      occupancy: first?.occupancy?.[value] ?? counts[value] ?? 0,
+      count: counts[value] || 0,
+      more: !!cursor,
+      loading: extra[value]?.loading,
+      load: () => load(value, cursor),
+    };
+  });
   function select(issue) {
     if (mine) go('/projects/' + issue.project + '/board?issue=' + issue._id);
     else drawer(issue._id);
@@ -177,12 +286,20 @@ export default function Board({ mine = false }) {
     const from = groups.find((g) => g.value === source.droppableId).items;
     const to = groups.find((g) => g.value === status).items;
     const [moved] = from.splice(source.index, 1);
+    if (!moved || moved._id !== draggableId) return;
+    if (toIndex === to.length && groups.find((g) => g.value === status).more) {
+      toast.error('Load more cards to place it here, or change status in the issue.');
+      return;
+    }
+    const previous = to[toIndex - 1]?._id || null;
+    const next = to[toIndex]?._id || null;
     to.splice(toIndex, 0, { ...moved, status });
     optimistic(groups.flatMap((g) => g.items));
     try {
       await send('post', '/issues/' + draggableId + '/move', {
         status,
-        toIndex,
+        previous,
+        next,
         expectedRevision: query.data.pages[0].revision,
       });
     } catch (e) {
@@ -193,7 +310,15 @@ export default function Board({ mine = false }) {
     }
   }
   if (settings.pending) return <Skeleton />;
-  if (settings.unavailable) return <Empty title="View unavailable" detail="Choose a different view or clear this link." label="Clear view" action={settings.reset} />;
+  if (settings.unavailable)
+    return (
+      <Empty
+        title="View unavailable"
+        detail="Choose a different view or clear this link."
+        label="Clear view"
+        action={settings.reset}
+      />
+    );
   const starred = stars.includes(project?._id);
   return (
     <>
@@ -237,7 +362,20 @@ export default function Board({ mine = false }) {
       ) : (
         <h1>My issues</h1>
       )}
-      {!mine && <SavedViews settings={settings} />}
+      {!mine && (
+        <div className="board-settings">
+          <SavedViews settings={settings} />
+          <div className="board-actions">
+            {canEdit(project, user) && !selected && (
+              <button className="btn" onClick={() => choose({ scope, cards: [] })}>
+                Select issues
+              </button>
+            )}
+            <Workflow project={project} />
+          </div>
+        </div>
+      )}
+      {selected && <Bulk project={project} selection={selected} clear={() => choose(null)} />}
       <div className="toolbar">
         {!mine && (
           <div className="view-toggle">
@@ -310,39 +448,40 @@ export default function Board({ mine = false }) {
               ? 'Try another title, issue ID, or label.'
               : mine
                 ? 'Issues assigned to you will appear here.'
-                : 'Create an issue to start planning.'
+                : canCreate
+                  ? 'Create an issue to start planning.'
+                  : 'New work will appear here.'
           }
           label={filtered ? 'Clear filters' : 'New issue'}
-          action={
-            filtered
-              ? reset
-              : () =>
-                  open(
-                    projects.length ? { type: 'issue', p: project } : { type: 'project', thenIssue: true }
-                  )
-          }
+          action={filtered ? reset : canCreate ? () => create() : undefined}
         />
       ) : view === 'list' ? (
-        <Rows issues={items} select={select} mine={mine} />
+        <Rows checkbox={checkbox} issues={items} select={select} mine={mine} />
       ) : (
         <DragDropContext onDragEnd={move}>
-          <div className="board">
+          <div className="board" style={{ '--lanes': lanes.length }}>
             {groups.map((g) => (
-              <Column key={g.value} {...g} disabled={!!(locked || pending)} select={select} />
+              <Column
+                checkbox={checkbox}
+                key={g.value}
+                {...g}
+                disabled={!!(locked || pending)}
+                select={select}
+              />
             ))}
           </div>
         </DragDropContext>
       )}
       {query.hasNextPage && (
         <button className="btn more" disabled={query.isFetching} onClick={() => query.fetchNextPage()}>
-          Load more issues{view === 'board' && sort === 'manual' && !filtered ? ' to enable drag' : ''}
+          Load more issues
         </button>
       )}
       {params.get('issue') && project && (
         <IssueDrawer
-          key={params.get('issue') + String(canEdit(project,user))}
+          key={params.get('issue') + String(canEdit(project, user))}
           id={params.get('issue')}
-          close={() => state?.fromToday ? go(-1) : drawer(null)}
+          close={() => (state?.fromToday ? go(-1) : drawer(null))}
         />
       )}
     </>

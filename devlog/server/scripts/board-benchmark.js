@@ -1,0 +1,147 @@
+// Run only against a disposable replica set. No external database URL or credentials are read.
+const { randomUUID } = require('node:crypto');
+const assert = require('node:assert/strict');
+const mongoose = require('mongoose');
+const { MongoMemoryReplSet } = require('mongodb-memory-server-core');
+const http = require('supertest');
+Object.assign(process.env, {
+  NODE_ENV: 'test',
+  LOG_LEVEL: 'silent',
+  CLIENT_URL: 'http://localhost:5173',
+  JWT_SECRET: randomUUID(),
+});
+const { createApp } = require('../app');
+const { initialize } = require('../services/db');
+const Issue = require('../models/Issue');
+const Project = require('../models/Project');
+const legacy = process.argv.includes('--legacy');
+const { seed, counts } = require('./board-fixture');
+async function run() {
+  const repl = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: '8.0.12' } });
+  let app;
+  try {
+    process.env.MONGO_URI = repl.getUri('devlog_benchmark');
+    await mongoose.connect(process.env.MONGO_URI, { monitorCommands: true });
+    await initialize();
+    app = await createApp({ redisUrl: '' });
+    const users = [];
+    for (let i = 0; i < 10; i++) {
+      const api = http.agent(app.app).set('X-DevLog', '1');
+      const r = await api
+        .post('/api/auth/register')
+        .send({ name: 'Tester ' + i, password: randomUUID(), email: 'test' + i + '@devlog.test' })
+        .expect(201);
+      users.push({ api, id: r.body.user._id });
+    }
+    const p = await Project.create({
+      name: 'Synthetic catalog',
+      members: users.map((u) => u.id),
+      createdBy: users[0].id,
+    });
+    const rows = await seed(p);
+    const path = '/api/issues' + (legacy ? '' : '/board') + '?projectId=' + p.id;
+    const result = { legacy, counts };
+    const page = async (u) => {
+      const { body } = await u.api.get(path).expect(200);
+      assert.deepEqual(body.counts, counts);
+      return body;
+    };
+    const start = performance.now();
+    const first = await page(users[0]);
+    result.firstMs = +(performance.now() - start).toFixed(1);
+    result.lanes = [...new Set(first.items.map((i) => i.status))];
+    if (!legacy) assert.equal(result.lanes.length, 4);
+    const plan = await Issue.find({ project: p._id, status: 'backlog' })
+      .sort({ order: 1, _id: 1 })
+      .select('order status')
+      .limit(legacy ? 0 : 21)
+      .explain('executionStats');
+    const { totalKeysExamined, totalDocsExamined, nReturned } = plan.executionStats;
+    result.orderPlan = {
+      totalKeysExamined,
+      totalDocsExamined,
+      nReturned,
+      sortStage: JSON.stringify(plan.queryPlanner.winningPlan).includes('"SORT"'),
+    };
+    const stats = (samples) => {
+      samples.sort((a, b) => a - b);
+      return {
+        n: samples.length,
+        p50: +samples[Math.ceil(samples.length * 0.5) - 1].toFixed(1),
+        p95: +samples[Math.ceil(samples.length * 0.95) - 1].toFixed(1),
+      };
+    };
+    const timings = async (fn, rounds = 5) => {
+      const samples = [];
+      for (let i = 0; i < rounds; i++)
+        await Promise.all(
+          users.map(async (u, j) => {
+            const t = performance.now();
+            await fn(u, i * 10 + j);
+            samples.push(performance.now() - t);
+          })
+        );
+      return stats(samples);
+    };
+    result.boardMs = await timings(page);
+    result.searchMs = await timings(async (u, i) => {
+      const { body } = await u.api.get('/api/issues?projectId=' + p.id + '&q=DL-' + (5000 + i)).expect(200);
+      assert.equal(body.items.length, 1);
+    });
+    if (!legacy) {
+      result.globalKeyMs = await timings(async (u, i) => {
+        const { body } = await u.api
+          .post('/api/search')
+          .send({ q: 'DL-' + (5000 + i) })
+          .expect(200);
+        assert.equal(body.issues[0].issueId, 'DL-' + (5000 + i));
+      });
+    }
+    let writes = 0;
+    mongoose.connection.getClient().on('commandStarted', ({ command }) => {
+      if (command.update === 'issues') writes += command.updates.length;
+    });
+    const move = async (u, id, revision, previous, next) =>
+      u.api
+        .post('/api/issues/' + id + '/move')
+        .send({
+          status: 'backlog',
+          expectedRevision: revision,
+          ...(legacy ? { toIndex: 0 } : { previous, next }),
+        })
+        .expect(200);
+    const t = performance.now();
+    await move(users[0], rows[9699]._id, 0, null, rows[0]._id);
+    result.moveMs = +(performance.now() - t).toFixed(1);
+    result.issueWrites = writes;
+    if (!legacy) {
+      assert.equal(writes, 1);
+      // One writer and nine simultaneous readers on a single shared revision.
+      // Rotate the writer, without counting rejected stale writes as successes.
+      const times = [];
+      for (let i = 1; i <= 30; i++) {
+        const j = 9699 - i;
+        await Promise.all(
+          users.map(async (u, k) => {
+            if (k !== i % 10) return page(u);
+            const start = performance.now();
+            await move(u, rows[j]._id, i, null, rows[j + 1]._id);
+            times.push(performance.now() - start);
+          })
+        );
+      }
+      result.contendedMoveMs = stats(times);
+      result.totalIssueWrites = writes;
+      assert.equal(writes, 31);
+    }
+    console.log(JSON.stringify(result));
+  } finally {
+    await app?.close();
+    await mongoose.disconnect();
+    await repl.stop();
+  }
+}
+run().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

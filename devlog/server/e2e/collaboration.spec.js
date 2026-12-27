@@ -185,7 +185,7 @@ test('a failed reconnect stays Syncing and delayed replies cannot replace newer 
   });
   let waiting = false;
   await page.route(
-    '**/api/issues?*',
+    '**/api/issues/board?*',
     async (route) => {
       const response = await route.fetch();
       waiting = true;
@@ -245,7 +245,7 @@ test('direct issue login and refresh, remote sign-out and server-side session ex
   }
 });
 
-test('two owner tabs resolve a project conflict and a 65-card board locks partial drag', async ({
+test('two owner tabs resolve a project conflict and a 65-card board rejects only ambiguous partial drops', async ({
   team,
 }) => {
   const {
@@ -290,11 +290,32 @@ test('two owner tabs resolve a project conflict and a 65-card board locks partia
   await mongoose.model('Project').updateOne({ _id: project._id }, { $inc: { revision: 1 } });
   await a.goto(board);
   await expect(a.locator('.column .count').first()).toHaveText('65');
-  await expect(a.locator('.card')).toHaveCount(60);
+  await expect(a.locator('.card')).toHaveCount(20);
   await expect(a.locator('.card').first()).toContainText('Private draft');
   const handles = a.locator('[data-rfd-drag-handle-draggable-id]');
-  await expect(handles).toHaveCount(0);
-  await button(a, 'Load more issues to enable drag').click();
+  await expect(handles).toHaveCount(20);
+  const moves = [];
+  a.on('request', (r) => { if (r.url().endsWith('/move')) moves.push(r.postDataJSON()); });
+  async function down(index) {
+    await handles.nth(index).scrollIntoViewIfNeeded();
+    await handles.nth(index).focus();
+    await a.keyboard.press('Space');
+    await a.keyboard.press('ArrowDown');
+    await a.waitForTimeout(350);
+    await a.keyboard.press('Space');
+  }
+  await down(18);
+  await expect(a.getByText(/Load more cards to place it here/)).toBeVisible();
+  expect(moves).toHaveLength(0);
+  await down(0);
+  await expect.poll(() => moves.length).toBe(1);
+  expect(moves[0].previous).toBeTruthy();
+  expect(moves[0].next).toBeTruthy();
+  await expect(a.locator('.card').nth(1)).toContainText('Private draft');
+  await live(a);
+  for (const n of [20, 40, 60]) {
+    await button(a, 'Load more Backlog (' + n + ' of 65)').click();
+  }
   await expect(a.locator('.card')).toHaveCount(65);
   await expect(handles).toHaveCount(65);
   await button(a, 'Sort issues').click();
