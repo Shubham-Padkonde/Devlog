@@ -288,3 +288,23 @@ The planner now uses the new backlog and sprint totals when choosing pages for t
 The planning scenarios now each start a new test app and close it after their browser contexts. They retain the normal per-IP limit and real API requests. A browser HTTP 429 in this mode is recorded as a test failure. No application limits, runtime configuration or decimal assertions changed. Reproduce from `devlog/server` with `npm run e2e -- e2e/planning.spec.js e2e/engineering.spec.js --workers=1`.
 
 This focused command passed all nine scenarios on the corrected fixture in 1.5 minutes. The fresh local backend run passed 160 tests, plus the standalone recovery job. The [latest branch workflow](https://github.com/Shubham-Padkonde/Devlog/actions?query=branch%3Adevelopment%2Ftrustworthy-handoff) is the combined acceptance record.
+
+## Review of 99e4be7 · GitHub evidence and sprint corrections
+
+The [reviewed build](https://github.com/Shubham-Padkonde/Devlog/actions/runs/52125324086) passed 160 server, 65 Chromium and one separate recovery case. Its tests left gaps. The following regressions were first exercised against the reviewed implementation. They use disposable project data and a local GitHub provider.
+
+| Finding | Observed failure and correction | Reproduction under devlog/server |
+| --- | --- | --- |
+| CI identity | Two build jobs under the same app and SHA could appear green when one failed. Group by app, suite, workflow when supplied and name. Mark conflicting unscoped results incomplete. | node --test test/engineering-engine.test.js test/github-acceptance.test.js test/github-sync.test.js |
+| Tied PR updates | The old SHA could stay green when a push shared the opening second. Invalidate the evidence on signed admission and inside the worker. Read the authorized head twice around the checks, then publish only if the connection, project owner and serial still match. Failed verification leaves a visible pending state. | node --test test/engineering-head.test.js |
+| Reviews | An ordinary comment could clear changes requested. Reduce decisions per reviewer and head, distinguish dismissals, then compute the overall decision. | node --test test/engineering-engine.test.js test/github-sync.test.js |
+| Overlapping runs | Last finish time could select a superseded result. Use attempt then check ID within a context for snapshots, live signals and bounded replay. | node --test test/engineering-engine.test.js test/github-sync.test.js |
+| Reconciliation | The owner had no way to see or repair stale snapshots. Show health and refresh up to three distinct linked PRs per request. No historical rule execution, issue movement or inferred deployment. | node --test test/github-sync.test.js and npm run e2e -- e2e/engineering.spec.js |
+| Zero carryover | An unused destination prevented cancelling a planned sprint. Resolve from immutable finish records for retries and legacy references. An explicit choice remains mandatory for unfinished work. | node --test test/planning.test.js and npm run e2e -- e2e/planning.spec.js |
+| Filtered pages | Moving the last matching issue left page two blank. Each lane uses its own current revision and filtered total, including grouped mobile and remote edits. | npm run e2e -- e2e/planning.spec.js |
+
+Existing archives remain valid. Startup creates the additional pull-link indexes. Prior link evidence has no verification time, so owners should reconcile it. No new access grant is inferred from restoration. For rollback keep a fresh snapshot and use a build that understands the current archive format. Returning to the old consumer also restores its incorrect evidence ordering.
+
+Screenshots from the fictional test provider and test board cover [owner sync](engineering/sync.png), [sync on a phone](engineering/sync-mobile.png), [closure with no unfinished work](planning/zero-carryover.png) and [mobile grouping after a remote change](planning/filtered-mobile.png).
+
+Before starting Milestone 6, all 187 server cases passed and the separate 9,416,710-byte recovery test passed. Chromium covered 68 distinct cases across two runs. The first non-engineering run passed 63 of 65 with timeouts in bulk undo and mobile deletion on the loaded shared host. Both passed on a single worker with unchanged assertions, together with the duplicate-name, all-Done and mobile filter regressions. All three engineering cases passed on a fresh production build with axe-core. Rechecked the 42 targeted provider and worker cases after final edits. Lint, production build and the mock rollout and rollback passed. The 52,000-record sprint report returned 23,850 bytes and rendered in 39 ms after data arrival on this run.
