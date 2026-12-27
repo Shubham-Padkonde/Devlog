@@ -23,7 +23,8 @@ async function evidence(page, name) {
   }
 }
 
-test('timed first project from registration through first issue and board, default Kanban', async ({ page, team }) => {
+test('timed first project from registration through first issue and board, default Kanban', async ({ team }) => {
+  const page = await team.newPage();
   await page.setViewportSize(desktop);
   const start = performance.now();
   await page.goto(url + '/register');

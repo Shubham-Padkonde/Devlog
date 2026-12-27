@@ -32,14 +32,20 @@ module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', op
     team: async ({ browser }, use, testInfo) => {
       const contexts = [];
       const errors = [];
-      async function account(name) {
-        const context = await browser.newContext(options[name]);
+      // Close every client, including signed-out registration pages, before
+      // shutting down the isolated Socket.IO server. This also runs on failure.
+      async function newPage(contextOptions) {
+        const context = await browser.newContext(contextOptions);
         contexts.push(context);
         const page = await context.newPage();
         page.on('pageerror', (error) => errors.push(error.message));
         if (isolateApp) page.on('response', response => {
           if (response.status() === 429) errors.push('Unexpected rate limit on ' + new URL(response.url()).pathname);
         });
+        return page;
+      }
+      async function account(name) {
+        const page = await newPage(options[name]);
         const identity = options[name] ? name.toLowerCase() + '-' + testInfo.testId.slice(-6) : randomUUID();
         const credentials = { email: identity + '@example.test', password: randomUUID() };
         const { user } = await post(page, 'auth/register', { ...credentials, name });
@@ -67,6 +73,7 @@ module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', op
           owner,
           member,
           account,
+          newPage,
           provider,
           issue,
           project,
