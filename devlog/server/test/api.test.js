@@ -449,3 +449,55 @@ test(
     assert.equal((await seen).project, created._id);
   }
 );
+
+// Exercise the real HTTP handlers against the disposable replica set. Wall-clock
+// measurements include session checks, MongoDB work, response transfer and JSON parsing.
+test('large issue pages preserve privacy, filter totals and stable boundaries', { timeout: 90000 }, async (t) => {
+  const board = await project(owner, 'Lighthouse instrument panel');
+  const states = ['backlog', 'in-progress', 'review', 'done'];
+  const fixture = await Issue.insertMany(
+    Array.from({ length: 1024 }, (_, i) => ({
+      project: board._id,
+      reporter: owner._id,
+      assignee: owner._id,
+      issueId: 'FIXTURE-' + i,
+      title: (i % 8 === 0 ? 'Beacon' : 'Compass') + ' calibration ' + i,
+      status: states[i % 4],
+      order: Math.floor(i / 4),
+      description: 'Private calibration notes',
+      comments: [{ user: owner._id, text: 'Private test comment' }],
+      createdAt: new Date(1700000000000 + i * 1000),
+    }))
+  );
+  const path = 'issues?projectId=' + board._id + '&limit=60';
+  const first = (await req(owner, 'get', path).expect(200)).body;
+  assert.deepEqual(first.counts, Object.fromEntries(states.map((state) => [state, 256])));
+  assert.ok(first.next);
+  await req(stranger, 'get', path + '&cursor=' + first.next).expect(404);
+  await req(owner, 'get', path + '&q=Beacon&cursor=' + first.next).expect(409);
+  const next = (await req(owner, 'get', path + '&cursor=' + first.next).expect(200)).body;
+  const twoPages = [...first.items, ...next.items];
+  assert.deepEqual(twoPages.map((row) => row._id), Array.from({ length: 120 }, (_, i) => fixture[i * 4].id));
+  for (const item of twoPages) {
+    assert.equal(item.commentCount, 1);
+    assert.equal(item.assignee._id, owner._id);
+    assert(!('comments' in item || 'description' in item || 'email' in item.assignee));
+  }
+  const filtered = path + '&q=beacon&sort=new';
+  const match = (await req(owner, 'get', filtered).expect(200)).body;
+  assert.deepEqual(match.counts, { backlog: 128 });
+  assert.deepEqual(match.items.map((row) => row._id), Array.from({ length: 60 }, (_, i) => fixture[1016 - i * 8].id));
+  for (const [label, route, expected] of [['manual', path, first], ['search-newest', filtered, match]]) {
+    const times = [];
+    for (let i = 0; i < 30; i++) {
+      const start = performance.now();
+      const page = (await req(owner, 'get', route).expect(200)).body;
+      times.push(performance.now() - start);
+      assert.deepEqual(page, expected);
+    }
+    times.sort((a, b) => a - b);
+    const pct = (p) => times[Math.ceil(p * times.length) - 1].toFixed(1);
+    t.diagnostic('Issue list ' + label + ', 1024 issues, 30 serial requests, p50 ' +
+      pct(0.5) + ' ms, p95 ' + pct(0.95) + ' ms');
+  }
+});
