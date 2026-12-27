@@ -10,6 +10,14 @@ async function restore(target, archive, secret, { dryRun = false } = {}) {
   if (!/^devlog_restore_[a-z0-9_]+$/.test(target.databaseName) || target.databaseName === source)
     throw Error('A new restore database is required');
   if ((await target.listCollections().toArray()).length) throw Error('Destination already exists');
+  // A copy may predate revocation. Preserve the invitation record, but never
+  // reopen pending access. Only the decoded destination copy is changed.
+  const now = new Date();
+  for (const project of records.projects) {
+    for (const invitation of project.invitations || []) {
+      if (invitation.expiresAt > now) invitation.expiresAt = now;
+    }
+  }
   await createCollections(target);
   return target.client.withSession((session) =>
     session.withTransaction(

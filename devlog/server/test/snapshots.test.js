@@ -225,3 +225,147 @@ test('snapshot validation compares reviews against the content version, includin
   await assert.rejects(dryRun({ contentVersion: 1 }, 1, 2), /relationships/);
   await assert.rejects(dryRun({ contentVersion: 4 }, 0, 1), /relationships/);
 });
+
+function archiveOf(rows, secret, format = 3) {
+  const records = Object.fromEntries(Object.entries(rows).map(([name, docs]) =>
+    [name, docs.map((doc) => BSON.serialize(doc))]));
+  const counts = Object.fromEntries(Object.entries(rows).map(([name, docs]) => [name, docs.length]));
+  return fixture({ format, records, counts, source: 'practice', createdAt: new Date() }, secret);
+}
+
+function workspace() {
+  const [owner, editor, viewer, guest, project, sample, issue, parent, other, comment, review] =
+    Array.from({ length: 11 }, () => new ObjectId());
+  const custom = 's-' + new ObjectId();
+  const now = new Date();
+  const invitation = {
+    _id: new ObjectId(), recipient: guest, role: 'viewer', createdAt: now,
+    expiresAt: new Date(+now + 86400000),
+  };
+  return {
+    users: [owner, editor, viewer, guest].map((_id, n) => ({ _id, email: 'member' + n + '@example.test' })),
+    projects: [
+      {
+        _id: project, createdBy: owner, members: [owner, editor, viewer], revision: 5,
+        viewers: [viewer], mutedMentions: [editor], invitations: [invitation],
+        workflow: [
+          { id: 'backlog', name: 'Ready', category: 'backlog' },
+          { id: custom, name: 'Verify', category: 'review' },
+        ],
+      },
+      { _id: sample, createdBy: owner, sample: true, members: [owner], revision: 1 },
+    ],
+    issues: [
+      { _id: issue, project, issueId: 'DL-001', reporter: owner, assignee: editor, __v: 3,
+        parent, blockedBy: [parent], blockedSince: now, status: custom, category: 'review', commentCount: 1 },
+      { _id: parent, project, issueId: 'DL-002', reporter: owner, status: 'backlog', __v: 1 },
+      { _id: other, project: sample, issueId: 'DL-003', reporter: owner, status: 'done', __v: 0 },
+    ],
+    sequences: [{ _id: 'DL', counter: 3 }],
+    receipts: [],
+    activities: [
+      { _id: new ObjectId(), project, issue, actor: owner, revision: 2, sequence: 0,
+        kind: 'issue.moved', status: 's-' + new ObjectId(), category: 'backlog', at: now },
+      { _id: new ObjectId(), project, issue, actor: editor, revision: 3, sequence: 0,
+        kind: 'issue.commented', comment, at: now },
+    ],
+    reviews: [{ _id: review, project, issue, requester: owner, reviewer: editor, status: 'open', requestedVersion: 3 }],
+    comments: [{ _id: comment, project, issue, position: 0, user: editor, text: 'Please check',
+      createdAt: now, mentions: [viewer] }],
+    savedviews: [{ _id: new ObjectId(), project, owner: viewer, shared: false, pinnedBy: [viewer],
+      mode: 'list', name: 'Personal verification', query: { status: custom } }],
+  };
+}
+
+test('v2 handoff snapshots keep embedded comments and open reviews without fabricating new rows', async () => {
+  const secret = randomBytes(32).toString('hex');
+  const { comments, savedviews, ...rows } = workspace();
+  const { _id, user, text } = comments[0];
+  rows.projects = rows.projects.slice(0, 1).map(({ _id, createdBy, members, revision }) =>
+    ({ _id, createdBy, members, revision }));
+  rows.issues = rows.issues.slice(0, 1).map(({ _id, project, reporter, __v }) =>
+    ({ _id, project, reporter, __v, status: 'review', comments: [{ _id: comments[0]._id, user, text }] }));
+  rows.activities = rows.activities.slice(1);
+  assert.equal(String(rows.activities[0].comment), String(_id));
+  const counts = await restore(null, archiveOf(rows, secret, 2), secret, { dryRun: true });
+  assert.deepEqual(counts, {
+    users: 4, projects: 1, issues: 1, sequences: 1, receipts: 0, activities: 1, reviews: 1,
+    comments: 0, savedviews: 0,
+  });
+});
+
+test('v3 refuses corrupt cross-links, cycles, reporting mismatches and access leaks before creating collections', async () => {
+  const secret = randomBytes(32).toString('hex');
+  const target = { databaseName: 'devlog_restore_invalid', listCollections: () => assert.fail('touched destination') };
+  const cases = {
+    'outside parent': (r) => { r.issues[0].parent = r.issues[2]._id; },
+    'outside blocker': (r) => { r.issues[0].blockedBy = [r.issues[2]._id]; },
+    'missing blocker': (r) => { r.issues[0].blockedBy = [new ObjectId()]; },
+    'duplicate blocker': (r) => { r.issues[0].blockedBy.push(r.issues[1]._id); },
+    'parent cycle': (r) => { r.issues[1].parent = r.issues[0]._id; },
+    'blocker cycle': (r) => { r.issues[1].blockedBy = [r.issues[0]._id]; },
+    'unknown status': (r) => { r.issues[0].status = 's-' + new ObjectId(); },
+    'incorrect category': (r) => { r.issues[0].category = 'done'; },
+    'missing custom category': (r) => { delete r.issues[0].category; },
+    'inconsistent workflow': (r) => { r.projects[0].workflow[0].category = 'review'; },
+    'duplicate columns': (r) => { r.projects[0].workflow.push(r.projects[0].workflow[0]); },
+    'comment gap': (r) => { r.issues[0].commentCount = 2; },
+    'dual storage': (r) => { r.issues[0].comments = [r.comments[0]]; },
+    'cross-project comment': (r) => { r.comments[0].project = r.projects[1]._id; },
+    'comment author mismatch': (r) => { r.activities[1].actor = r.users[0]._id; },
+    'duplicate mention': (r) => { r.comments[0].mentions.push(r.users[2]._id); },
+    'viewer assignment': (r) => { r.issues[0].assignee = r.users[2]._id; },
+    'viewer open review': (r) => { r.reviews[0].reviewer = r.users[2]._id; },
+    'viewer owner': (r) => { r.projects[0].viewers.push(r.users[0]._id); },
+    'private pin leak': (r) => { r.savedviews[0].pinnedBy = [r.users[0]._id]; },
+    'inactive saved column': (r) => { r.savedviews[0].query.status = 'done'; },
+    'sample membership': (r) => { r.projects[1].members.push(r.users[3]._id); },
+    'sample invitation': (r) => { r.projects[1].invitations = r.projects[0].invitations; },
+    'sample reporter': (r) => { r.issues[2].reporter = r.users[1]._id; },
+  };
+  for (const [reason, alter] of Object.entries(cases)) {
+    const rows = workspace();
+    alter(rows);
+    await assert.rejects(restore(target, archiveOf(rows, secret), secret), /relationships/, reason);
+  }
+});
+
+test('v3 restores workflow, graph, discussion, roles, saved views and indexes while expiring pending access', async (t) => {
+  const repl = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: '8.0.12' } });
+  const client = new MongoClient(repl.getUri());
+  t.after(async () => {
+    await client.close();
+    await repl.stop();
+  });
+  const secret = randomBytes(32).toString('hex');
+  const db = client.db('practice');
+  const target = client.db('devlog_restore_practice');
+  const rows = workspace();
+  for (const [name, docs] of Object.entries(rows)) if (docs.length) await db.collection(name).insertMany(docs);
+  const now = new Date();
+  const counts = await snapshot(db, secret, now);
+  const archive = await readDaily(db, secret, now.toISOString().slice(0, 10));
+  assert.deepEqual(await restore(null, archive, secret, { dryRun: true }), counts);
+  assert.deepEqual(await target.listCollections().toArray(), []);
+  assert.deepEqual(await restore(target, archive, secret), counts);
+  const project = rows.projects[0];
+  const source = await db.collection('projects').findOne({ _id: project._id });
+  assert.deepEqual(source, project);
+  const restored = await target.collection('projects').findOne({ _id: project._id });
+  const [{ expiresAt }] = restored.invitations;
+  assert.ok(expiresAt <= new Date());
+  restored.invitations[0].expiresAt = project.invitations[0].expiresAt;
+  assert.deepEqual(restored, project);
+  for (const [name, docs] of Object.entries(rows)) {
+    for (const doc of docs) {
+      if (doc === project) continue;
+      assert.deepEqual(await target.collection(name).findOne({ _id: doc._id }), doc);
+    }
+  }
+  const indexes = (name) => target.collection(name).indexes();
+  assert.ok((await indexes('comments')).some((i) => i.unique && i.key.issue && i.key.position));
+  assert.ok((await indexes('comments')).some((i) => i.key.project && i.key.mentions));
+  assert.ok((await indexes('savedviews')).some((i) => i.unique && i.key.project && i.key.owner && i.key.name));
+  assert.ok((await indexes('issues')).some((i) => i.key.project && i.key.blockedBy));
+  assert.ok((await indexes('projects')).some((i) => i.key['invitations.recipient']));
+});
