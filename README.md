@@ -2,6 +2,12 @@
 
 A project board for engineering teams. Plan issues in four columns, assign work, discuss a change and share a direct link. Board and list views use the same data. The separate My issues view follows the signed-in person across projects.
 
+## Review work across time zones
+
+Open an issue, choose a teammate and select **Request review**. The reviewer can open **Today**, read new activity and respond to the current issue version. Marking an update seen leaves the request open. **Prepare handoff** creates an editable, linked project summary to preview and copy. The original board remains the default unless you choose **Start here on this device** in Today.
+
+[90-second local walkthrough and pilot script](docs/handoff.md) · [Implementation progress](docs/implementation-progress.md) · [Recovery and rollback](docs/operations.md#review-and-activity-storage)
+
 ![DevLog project board with sample issues](docs/board.png)
 
 [Design decisions and delivery checklist](docs/review.md) · [Setup, migration and operations](docs/operations.md)
@@ -35,7 +41,7 @@ To use an existing Chromium installation, set `CHROMIUM_PATH` instead of downloa
 
 ## How work is shared
 
-- A project creator owns the project and can edit its details, manage membership and delete issues. Only the creator can delete the project. On Dashboard or Projects, use the trash button beside the pencil or open the pencil beside the board title and choose Delete project. Confirmation permanently removes the project, its issues and their comments for all members. Members can read, create, comment, edit, assign and move issues. Only owners can look up an existing account by full email and add it immediately. Member lists show names and avatars.
+- A project creator owns the project and can edit its details, manage membership and delete issues. Only the creator can delete the project. On Dashboard or Projects, use the trash button beside the pencil or open the pencil beside the board title and choose Delete project. Confirmation permanently removes the project, its issues, comments, reviews and activity for all members. Members can read, create, comment, edit, assign and move issues. Only owners can look up an existing account by full email and add it immediately. Member lists show names and avatars.
 - HTTP saves changes. MongoDB transactions serialize changes to a project with its revision. A move rewrites affected ranks, which suits small team boards. A stale move returns a conflict and the client reloads current order. Issue and project editors patch changed fields and ask the user to resolve competing edits. Deletion checks the version from confirmation time.
 - Socket.IO sends refresh signals to authenticated members. The server decides which rooms a connection joins. The client reconciles on connection, focus and successful writes. Live requires an open connection and synchronized active queries. Lost updates, reconnects and failed reads trigger fresh snapshots. Saving works over HTTP without a socket.
 - The dashboard summarizes current status. A comment on a completed issue does not change completion counts. The board and My issues use cursor pagination. The server sorts before paging and counts all matches. Drag requires every page, manual order and no filters. A changed project revision invalidates the cursor.
