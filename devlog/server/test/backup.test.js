@@ -162,7 +162,7 @@ async function checkTransfers(api, outsider, counts, { receipt, staged }) {
 // A raw worker archive bypasses restore-snapshot.js. Exercise the isolated
 // target-only expiry step in docs/operations.md before opening API access.
 async function expireInvitations(target, invite) {
-  assert.equal(target.databaseName, 'restored');
+  assert.equal(target.databaseName, 'devlog_restore_large');
   const projects = target.collection('projects');
   const restoredAt = new Date();
   const pending = { 'invitations.expiresAt': { $gt: restoredAt } };
@@ -239,13 +239,45 @@ test(
     const ledger = ['importjobs', 'importrows'];
     for (const name of ledger) assert.equal(await db.collection(name).countDocuments(), 0);
     const migration = await transfers(credentials);
+    const engineering = ['engineeringconnections','pulllinks','engineeringdeliveries'];
+    const { fakeGithub, pull } = require('./fixtures/github');
+    const fake = await fakeGithub();
+    const source = await require('../app').createApp({ github: fake.github, redisUrl: null, processEngineering: false });
+    try {
+      const user = await signIn(source, credentials);
+      const base = projectPath + '/engineering';
+      const auth = await user.post(base + '/authorize').send({}).expect(200);
+      await user.get(await fake.callback(auth.body.url)).expect(302);
+      const { installationId, repoId } = fake.repo;
+      await user.post(base + '/connect').send({ installationId, repoId }).expect(200);
+      const rule = { trigger: 'failed' };
+      const { body: preview } = await user.post(base + '/preview').send(rule).expect(200);
+      await user.post(base + '/rules').send({ ...rule, enabled: true, preview: preview.preview }).expect(200);
+      fake.pulls.set(42, pull(42));
+      await user.post(base + '/issues/' + issues[22]._id + '/link').send({ number: 42 }).expect(200);
+      const finalDetail = (await user.get(card).expect(200)).body;
+      assert.equal(finalDetail.projectRevision, detail.projectRevision + 3);
+      detail.projectRevision = finalDetail.projectRevision;
+      assert.deepEqual(finalDetail, detail);
+      for (const branch of ['docs', 'ui']) {
+        const payload = JSON.stringify({ installation: { id: installationId }, repository: { id: repoId },
+          ref: 'refs/heads/' + issues[22].issueId + '/' + branch, after: 'a'.repeat(40) });
+        await request(source.app).post('/api/github/webhook').set('Content-Type','application/json')
+          .set('X-Hub-Signature-256', fake.sign(payload)).set('X-GitHub-Delivery', randomUUID())
+          .set('X-GitHub-Event', 'push').send(payload).expect(202);
+        if (branch === 'docs') await source.engineering.run();
+      }
+    } finally {
+      await source.close();
+      await fake.close();
+    }
     // All writers are stopped throughout the dump and restore.
     const counts = async () => Object.fromEntries(await Promise.all(
       models.map(async (model) => [model.collection.collectionName, await model.countDocuments()])
     ));
     const expected = await counts();
     for (const name of ['users', 'projects', 'issues', 'sequences', 'receipts', 'activities',
-      'reviews', 'comments', 'savedviews', 'sprints', 'sprintfacts', 'releases']) assert(expected[name] > 0, name);
+      'reviews', 'comments', 'savedviews', 'sprints', 'sprintfacts', 'releases', ...engineering]) assert(expected[name] > 0, name);
     assert.equal(expected.importjobs, 2);
     assert.equal(expected.importrows, 1150);
     service = await start({
@@ -269,10 +301,10 @@ test(
       '--archive=' + file,
       '--maintainInsertionOrder',
       '--nsFrom=devlog_test.*',
-      '--nsTo=restored.*',
+      '--nsTo=devlog_restore_large.*',
     ]);
-    const target = mongoose.connection.client.db('restored');
-    for (const name of [...ledger, 'sprints', 'sprintfacts', 'releases']) {
+    const target = mongoose.connection.client.db('devlog_restore_large');
+    for (const name of [...ledger, ...engineering, 'sprints', 'sprintfacts', 'releases']) {
       const records = (database) => database.collection(name).find().sort({ _id: 1 }).toArray();
       assert.deepEqual(await records(target), await records(db));
     }
@@ -280,10 +312,19 @@ test(
     const pause = await target.collection('importjobs').updateMany(active, { $set: { state: 'paused' } });
     assert.equal(pause.modifiedCount, 1);
     assert.equal(await db.collection('importjobs').countDocuments(active), 1);
+    const { isolateDump } = require('../services/recoverEngineering');
+    await assert.rejects(isolateDump(db), /Isolated restore required/);
+    await isolateDump(target);
+    assert.equal(await db.collection('engineeringconnections').countDocuments({ active: true }), 1);
+    assert.equal(await target.collection('engineeringconnections').countDocuments({ active: true }), 0);
+    assert.equal(await target.collection('engineeringconnections').countDocuments({ 'rules.enabled': true }), 0);
+    assert.equal(await target.collection('engineeringdeliveries').countDocuments({ state: 'done' }), 1);
+    assert.equal(await target.collection('engineeringdeliveries').countDocuments({ state: 'ignored' }), 1);
+    assert((await target.collection('pulllinks').indexes()).some(i => i.unique && i.key.repoId && i.key.issue));
     await expireInvitations(target, invite);
     const original = await db.collection('projects').findOne({ _id: project._id });
     assert.equal(original.invitations[0].expiresAt.toISOString(), invite.expiresAt);
-    const restoredUri = repl.getUri('restored');
+    const restoredUri = repl.getUri('devlog_restore_large');
     await mongoose.disconnect();
     await mongoose.connect(restoredUri);
     assert.deepEqual(await counts(), expected);

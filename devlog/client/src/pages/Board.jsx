@@ -9,6 +9,7 @@ import {
   Plus,
   Columns3,
   CalendarRange,
+  GitPullRequest,
   List,
   ArrowUpDown,
   UserPlus,
@@ -382,6 +383,11 @@ export default function Board({ mine = false }) {
               </button>
             )}
             <Workflow project={project} />
+            {!project.sample && (
+              <Link className="btn" to={'/projects/' + project._id + '/engineering'}>
+                <GitPullRequest size={15} />GitHub
+              </Link>
+            )}
           </div>
         </div>
       )}

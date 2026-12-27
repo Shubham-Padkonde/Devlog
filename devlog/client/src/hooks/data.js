@@ -55,6 +55,14 @@ export function useLive() {
     socket.on('invitations', () => cache.invalidateQueries({ queryKey: ['invitations'] }));
     socket.on('changed', changed);
     socket.on('revoked', revoke);
+    // The notification carries a project ID only. Reauthorize each open
+    // panel independently, outside the persistent workspace query cache.
+    const recheck = project => window.dispatchEvent(new CustomEvent('devlog:engineering', { detail: project }));
+    socket.on('engineering', ({ project }) => recheck(project));
+    socket.on('revoked', project => recheck(project));
+    socket.on('connect', () => recheck());
+    socket.on('disconnect', () => recheck());
+    socket.on('resync', () => recheck());
     socket.on('seen', () => cache.invalidateQueries({ queryKey: ['today'] }));
     window.addEventListener('online', online);
     window.addEventListener('offline', offline);

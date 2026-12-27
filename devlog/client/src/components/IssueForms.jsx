@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link2, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -12,6 +12,8 @@ import { get, message, refresh, requestKey } from '../utils/api';
 import Discussion from './Discussion';
 import Reviews from './Reviews';
 import { Modal, Avatar, Conflicts, Failure, Skeleton, Priority, Tag } from './Kit';
+
+const Development = lazy(() => import('./Development'));
 
 function Fields({ draft, update, members, project, create }) {
   const bind = (name) => ({
@@ -232,6 +234,7 @@ export function IssueDrawer({ id, close }) {
     }
   }, [close, issue, detail.error]);
   const [editing, setEditing] = useState(false);
+  const [development, expand] = useState(false);
   const editor = useDraft({
     title: issue?.title,
     description: issue?.description || '',
@@ -448,6 +451,16 @@ export function IssueDrawer({ id, close }) {
       )}
       {error && <p role="alert">{error}</p>}
       {!editing && <Relations issue={issue} save={save} busy={busy} readOnly={viewer} />}
+      {!editing && !project.sample && (
+        <details className="issue-development" open={development} onToggle={e => expand(e.currentTarget.open)}>
+          <summary className="issue-heading">Development</summary>
+          {development && (
+            <Suspense fallback={<p role="status">Loading development…</p>}>
+              <Development key={issue._id} project={project} issue={issue} viewer={viewer} />
+            </Suspense>
+          )}
+        </details>
+      )}
       {!editing && <Reviews issue={issue} busy={busy} save={save} />}
       <div hidden={editing}>
         <Discussion issue={issue} busy={busy} save={save} readOnly={viewer} />

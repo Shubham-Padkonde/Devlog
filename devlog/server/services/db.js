@@ -19,6 +19,7 @@ const models = [
   require('../models/ImportJob'), require('../models/ImportRow'),
   require('../models/SavedView'), require('../models/Comment'),
   require('../models/Sprint'), require('../models/SprintFact'), require('../models/Release'),
+  ...Object.values(require('../models/Engineering')),
 ];
 
 async function initialize({ allowBackfill = false } = {}) {

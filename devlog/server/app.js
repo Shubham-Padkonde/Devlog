@@ -9,12 +9,13 @@ const { initSocket } = require('./socket/socket');
 const { verify } = require('./middleware/verifyToken');
 const auth = require('./routes/auth');
 
-async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clientDir = 'dist', backupRouter, processImports = true } = {}) {
+async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clientDir = 'dist', backupRouter, processImports = true, github, processEngineering = true } = {}) {
   const { origin, hops, production } = require('./services/config').configuration({
     ...process.env,
     REDIS_URL: redisUrl,
   });
   if (production && (mountFixtures || clientDir !== 'dist')) throw Error('Fixtures disabled');
+  if (github && process.env.NODE_ENV !== 'test') throw Error('GitHub fixtures disabled');
   const app = express();
   const server = http.createServer(app);
   const origins = [origin];
@@ -26,6 +27,8 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
   });
   initSocket(io);
   const rt = await runtime(io, redisUrl);
+  const provider = require('./services/githubProvider').createProvider({ origin, redis: rt.redis, github });
+  const engineering = require('./services/engineering').worker({ provider, io, server, enabled: processEngineering });
   if (hops) app.set('trust proxy', hops);
   server.requestTimeout = 20000;
   server.headersTimeout = 10000;
@@ -45,6 +48,9 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
     const ok = mongoose.connection.readyState === 1 && (await rt.ready());
     res.status(ok ? 200 : 503).json({ status: ok ? 'ok' : 'unavailable' });
   });
+  app.post('/api/github/webhook',
+    express.raw({ type: 'application/json', limit: '1mb', inflate: false }),
+    require('./routes/githubWebhook').webhook(provider, engineering, io));
   if (backupRouter) app.use('/api/backup/daily', backupRouter);
   app.get('/metrics', async (req, res) => {
     if (!process.env.METRICS_TOKEN || req.get('Authorization') !== 'Bearer ' + process.env.METRICS_TOKEN)
@@ -79,6 +85,9 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
   mountFixtures?.(app);
   app.use('/api/auth', auth.router);
   app.use('/api', verify);
+  const integrations = require('./routes/engineering');
+  app.get('/api/github/callback', (req, res) => integrations.callback(provider, req, res, origin));
+  app.use('/api/projects/:id/engineering', integrations.router(provider));
   const imports = require('./services/importWorker').worker(server, io, processImports);
   app.use('/api/imports', rt.limit('imports', 240), require('./routes/imports')(imports));
   app.get('/api/projects/:id/export', rt.limit('exports', 10), require('./routes/export'));
@@ -110,7 +119,9 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
   return {
     app,
     server,
+    engineering,
     close: async () => {
+      await engineering.close();
       await imports.close();
       await io.close();
       await rt.close();

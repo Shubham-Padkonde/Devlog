@@ -25,6 +25,7 @@ const schema = new mongoose.Schema({
 schema.index({ job: 1, number: 1 }, { unique: true });
 const valid = { unique: true, partialFilterExpression: { sourceId: { $exists: true } } };
 schema.index({ project: 1, site: 1, projectKey: 1, sourceId: 1 }, valid);
+schema.index({ project: 1, key: 1 });
 schema.index({ job: 1, key: 1 }, valid);
 schema.index({ issue: 1 }, { unique: true, partialFilterExpression: { issue: { $exists: true } } });
 module.exports = mongoose.model('ImportRow', schema);

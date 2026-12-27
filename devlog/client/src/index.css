@@ -1828,3 +1828,10 @@ select {
   .page .row .card-tags { display: none; }
   .topbar .command-trigger span { display: none; }
 }
+
+.issue-development summary {
+  cursor: pointer;
+  padding-block: 6px;
+}
+.issue-development summary::marker { color: var(--active); }
+.issue-development[open] summary { margin-bottom: 6px; }

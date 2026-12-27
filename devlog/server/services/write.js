@@ -17,6 +17,17 @@ async function history({ project, events = [], deletedProject, deletedIssue }, a
   if (deletedProject || deletedIssue) {
     const filter = { project: project._id };
     if (deletedIssue) filter.issue = deletedIssue;
+    const { Link, Delivery, Connection } = require('../models/Engineering');
+    // Workers take this same write lock even when the event only creates
+    // links and never moves a card. A delete cannot race in a dangling link.
+    if (deletedIssue) await Connection.updateOne({ project: project._id, active: true },
+      { $inc: { serial: 1 } }, { session, timestamps: false });
+    await Link.deleteMany(filter, { session });
+    if (deletedProject) {
+      await Connection.deleteMany(filter, { session });
+      await Delivery.deleteMany(filter, { session });
+    }
+    // Completed engineering executions retain the old issue key, just like sprint facts.
     await Activity.deleteMany(filter, { session });
     await Review.deleteMany(filter, { session });
     await Comment.deleteMany(filter, { session });
@@ -102,3 +113,4 @@ async function write(req, perform) {
   return result;
 }
 module.exports = write;
+module.exports.history = history;

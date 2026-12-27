@@ -20,8 +20,8 @@ async function live(page) {
   await expect(page.locator('.live')).toHaveText('Live');
 }
 
-module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', options = {}, { processImports } = {}) {
-  let repl, app;
+module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', options = {}, { processImports, github } = {}) {
+  let repl, app, provider;
   const test = base.extend({
     team: async ({ browser }, use, testInfo) => {
       const contexts = [];
@@ -55,6 +55,7 @@ module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', op
           owner,
           member,
           account,
+          provider,
           issue,
           project,
           link: board + '?issue=' + issue._id,
@@ -76,11 +77,13 @@ module.exports = function teamSuite(ownerName = 'Olive', memberName = 'Mira', op
     process.env.MONGO_URI = repl.getUri('devlog_collaboration');
     await mongoose.connect(process.env.MONGO_URI);
     await require('../services/db').initialize();
-    app = await require('../app').createApp({ redisUrl: '', processImports });
+    provider = await github?.();
+    app = await require('../app').createApp({ redisUrl: '', processImports, github: provider?.github });
     await new Promise((resolve) => app.server.listen(port, '127.0.0.1', resolve));
   });
   test.afterAll(async () => {
     await app?.close();
+    await provider?.close();
     await mongoose.disconnect();
     await repl?.stop();
   });

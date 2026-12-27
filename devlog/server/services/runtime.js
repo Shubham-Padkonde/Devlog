@@ -125,6 +125,7 @@ async function runtime(io, url) {
     });
   }
   return {
+    redis,
     cache: circuit(redis),
     limit,
     ready,

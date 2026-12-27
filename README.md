@@ -22,6 +22,12 @@ Kanban stays on by default. A project owner can open **Planning → Enable sprin
 
 ![Closed sprint with eight commitments and two items carried over](docs/planning/report.png)
 
+## Connect GitHub when useful
+
+Open **GitHub** on a regular project board to manage its repository. The **Development** section in an issue shows authorized pull requests, reviews and checks. Automation starts disabled. Preview each workflow change before enabling it. A deployment requires independent evidence. DevLog runs without GitHub credentials.
+
+[User guide](docs/engineering.md) · [Server setup](docs/github-app.md) · [Events and benchmarks](docs/engineering-engine.md) · [Recovery](docs/operations.md#github-integration-and-recovery)
+
 ## Working with a team
 
 Start empty or try a removable private sample. Press **C** and enter a title. Expand **Details** for type, status, assignment, labels, priority and deadline. Use **Ctrl/Cmd K** to find work or run a command. Use **/** for the current board. Pin a personal view or save a filter for the project and copy its link. Everyone opening that link still needs access.

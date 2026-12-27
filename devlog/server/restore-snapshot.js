@@ -23,6 +23,7 @@ async function restore(target, archive, secret, { dryRun = false } = {}) {
   for (const job of records.importjobs) {
     if (job.state === 'queued' || job.state === 'processing') job.state = 'paused';
   }
+  require('./services/recoverEngineering').isolate(records);
   await createCollections(target);
   return target.client.withSession((session) =>
     session.withTransaction(

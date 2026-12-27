@@ -159,6 +159,10 @@ async function rollback(user, job, session) {
   const cards = await Issue.find(filter).select('parent blockedBy __v').session(session).lean();
   const keep = new Set((await Review.distinct('issue', filter).session(session)).map(String));
   for (const id of await Activity.distinct('issue', filter).session(session)) keep.add(String(id));
+  const { Link, Delivery, Connection } = require('../models/Engineering');
+  await Connection.updateOne({ ...filter, active: true }, { $inc: { serial: 1 } }, { session, timestamps: false });
+  for (const id of await Link.distinct('issue', filter).session(session)) keep.add(String(id));
+  for (const id of await Delivery.distinct('results.issue', filter).session(session)) keep.add(String(id));
   const adjacent = new Map(cards.map(card => [String(card._id), []]));
   for (const card of cards) {
     const id = String(card._id);

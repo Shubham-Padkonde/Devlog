@@ -241,3 +241,36 @@ The starting point was `12d9389`. The following supersedes the export and report
 | Decimal estimates | Aggregate integer hundredths and convert once for display. Known zero and missing values have different meanings. `planning.test.js` and `planning.spec.js` check 0.10 + 0.20, capacity boundaries and report consistency. Recovery also validates precision. |
 
 Phase A local checks passed 131 server cases with the separate large archive job excluded, seven planning browser cases, four transfer browser cases and both report browser cases. The lint and production UI build passed. An isolated axe-core scan of the same-name sprint overview, destination and cancellation dialogs found no automated violations or horizontal overflow at widths 360 and 1280. Manual assistive technology verification remains open.
+
+## Milestone 5 · Optional GitHub integration and automation · 27 December 2026
+
+Phase A is the preceding commit. Continue on `development/trustworthy-handoff`. No master change, production rollout, paid infrastructure or real GitHub App was part of this work.
+
+- [Using GitHub](engineering.md) covers the [rule preview](engineering/automation.png), [desktop issue](engineering/development.png), [mobile dark mode](engineering/development-mobile.png) and [execution history](engineering/history.png). A regular project has at most one active repository and vice versa. Each reader needs their own authorized GitHub account. Owners manage the connection and rules. Members can manage links. Viewers can only read authorized details. Board functionality works without a configured provider.
+- [Server configuration](github-app.md) describes the GitHub App user authorization flow, read permissions, signature validation and revocation. The server verifies access before returning private data and again before running automation. Each connection gets a new generation. A queued event for a previous connection cannot execute after reconnect. The browser discards development data on rechecks and avoids the persistent workspace cache.
+- [Event processing and limits](engineering-engine.md) documents transactional automation, exact project-scoped aliases, order protection, retries and throughput. The five opt-in triggers use the current workflow. A successful deployment requires an independent match of status, revision and environment. Connected repositories receive no DevLog writes.
+- [Operations](operations.md#github-integration-and-recovery) covers the 17-collection v6 manifest, initialization, rollback, raw dump isolation and disabling automation after recovery. Earlier archives remain readable. The local large archive rehearsal restored a 9,416,294-byte compressed dump with 2,048 native issues, 997 imported issues and 150 staged rows, plus a connection, link, completed execution and pending delivery. It verified the restored copy offline and protected the source.
+
+### Verification and reproduction
+
+Use Node 24, a built client and the isolated services described in the README. The new GitHub tests only contact a disposable loopback provider. No client secret or installation is needed. From `devlog/server` run the following.
+
+```sh
+node --test test/github-acceptance.test.js test/github-provider.test.js
+node --test test/engineering-engine.test.js
+node --test test/engineering-load.test.js
+npm run e2e -- e2e/engineering.spec.js
+npm test
+npm run e2e
+```
+
+Use a separate empty disposable Redis database and MongoDB Database Tools for `TEST_BACKUP=1 node --test test/backup.test.js`. Set `TEST_REDIS_URL` to that database. Run the production client lint and build and the mock rollout test from the root as in the checks workflow. Use [branch Actions](https://github.com/Shubham-Padkonde/Devlog/actions?query=branch%3Adevelopment%2Ftrustworthy-handoff) to match the run to the commit under review.
+
+1. The [acceptance test](../devlog/server/test/github-acceptance.test.js) connects via browser-bound OAuth, creates work, explicitly links a PR, previews and enables rules and delivers concurrent duplicates. One move commits. The test rejects an older conflicting state, checks failing then passing CI, merges without deployment, rejects a mismatched proof and accepts independently verified deployment. It recovers after a simulated outage while normal creation works. It revokes access, reconnects with rules disabled and ignores replay of the removal event.
+2. The same suite verifies private data isolation, role changes, cross-project rejection, explicit unlink suppression, ambiguous identifiers, encrypted archive integrity, project deletion and a stale approval. [Worker tests](../devlog/server/test/engineering-engine.test.js) cover equal timestamps, human edits, duplicate consumers, expired leases, early CI, sprint facts, bounded retries and competing changes. [Provider tests](../devlog/server/test/github-provider.test.js) cover invalid signatures, expiry, session binding and encrypted Redis grants.
+3. The local regression run passed 157 backend cases plus the separate large-archive job. Three additional worker cases were added during the run. All 19 final worker, load and HTTP acceptance cases passed in a separate run. The initial browser run passed 63 cases and exposed two failures in the new repository picker tests. After fixing the selector and handling the permission-change remount, both GitHub cases passed on a clean build. Four axe-core 4.14.1 scans passed at the rule preview, mobile issue, desktop issue and execution history. Lint, production UI build and mocked rollout/rollback passed. The complete CI run on the pushed revision is the authoritative combined count.
+4. The [load test](../devlog/server/test/engineering-load.test.js) includes 25,000 historical deliveries, 1,000 pull requests and 200 issues. Across 20 warm local requests, median/p95 were 63.6/125.2 ms for the panel, 43.9/253.1 ms for history and 35.5/45.8 ms for signed CI through commit. That last timing starts the consumer immediately. It excludes polling delay. Provider access is loopback. These are reproducible measurements on shared hardware.
+
+### Remaining validation
+
+A live GitHub App, provider-side event availability, organization access policies, real-world rate limits and manual screen-reader navigation remain unverified. The server retains grants for at most eight hours. Reauthorize after expiry and review missed work manually. No historical GitHub backfill is attempted. Limits include 20 visible PRs per issue, 20 activities per page and a 100-record CI reconciliation window. Reconcile a pre-link deployment only with a fresh, independently verified success. Monitor ledger growth, backup capacity and history latency. Keep live installation, deployment, user testing and any later milestone separate from this development checkpoint.

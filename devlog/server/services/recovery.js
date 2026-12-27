@@ -6,9 +6,10 @@ const legacy = ['users', 'projects', 'issues', 'sequences', 'receipts'];
 const handoff = [...legacy, 'activities', 'reviews'];
 const teamwork = [...handoff, 'comments', 'savedviews'];
 const migration = [...teamwork, 'importjobs', 'importrows'];
-const names = [...migration, 'sprints', 'sprintfacts', 'releases'];
-const format = 5;
-const manifests = new Map([[2, handoff], [3, teamwork], [4, migration], [format, names]]);
+const planning = [...migration, 'sprints', 'sprintfacts', 'releases'];
+const names = [...planning, 'engineeringconnections', 'pulllinks', 'engineeringdeliveries'];
+const format = 6;
+const manifests = new Map([[2, handoff], [3, teamwork], [4, migration], [5, planning], [format, names]]);
 
 function countsOf(records) {
   return Object.fromEntries(names.map((name) => [name, records[name].length]));
@@ -403,6 +404,7 @@ function checkLinks(rows) {
       requireLink(event.kind === 'issue.moved' && categories.includes(event.previousCategory));
     }
   }
+  require('./recoverEngineering').validate(rows, projects, issues, requireLink);
   // Receipts may refer to deleted resources, so retries can still be recognized.
 }
 
