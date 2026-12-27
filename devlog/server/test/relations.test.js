@@ -148,3 +148,56 @@ test('Today and handoffs use open dependencies and custom reporting categories w
   assert.deepEqual(reopened.completed, []);
   assert.deepEqual(reopened.blockers, before.blockers);
 });
+
+test('only entering Done counts, including bulk, archival, reopen and pre-upgrade transitions', async () => {
+  const [card, second] = await fixture();
+  const projectId = card.project;
+  const project = '/api/projects/' + projectId;
+  const report = async () => (await owner.api.get(project + '/handoff').expect(200)).body.completed.map(i => i._id);
+  const move = async (status) => owner.api.post(path(card) + '/move')
+    .send({ status, expectedRevision: (await get(card)).projectRevision }).expect(200);
+  const workflow = [
+    { id: 'backlog', category: 'backlog', name: 'Planned' },
+    { id: 'done', category: 'done', name: 'Closed' },
+    { category: 'done', name: 'Shipped' },
+  ];
+  const configure = async (lanes, mappings = {}) => (await owner.api.put(project + '/workflow')
+    .send({ workflow: lanes, mappings, expectedRevision: (await get(card)).projectRevision }).expect(200)).body;
+  const shipped = (await configure(workflow)).workflow[2].id;
+  await move('done');
+  assert.deepEqual(await report(), [card._id]);
+  const age = () => Activity.updateMany({ project: projectId }, { $set: { at: new Date(0) } });
+  await age();
+  await move(shipped);
+  assert.deepEqual(await report(), []);
+  const lastMove = () => Activity.findOne({ issue: card._id, kind: 'issue.moved' }).sort('-revision');
+  assert.equal((await lastMove()).previousCategory, 'done');
+  // Simulate an older move with only the destination recorded.
+  await Activity.updateMany({ project: projectId }, { $unset: { previousCategory: 1 } });
+  assert.deepEqual(await report(), []);
+  await configure(workflow.slice(0, 2), { [shipped]: 'done' });
+  assert.deepEqual(await report(), []);
+  const otherDone = (await configure(workflow)).workflow[2].id;
+  const bulk = async (cards, status) => {
+    const items = await Promise.all(cards.map(async c => ({ id: c._id, expectedVersion: (await get(c)).__v })));
+    const { body } = await owner.api.post('/api/issues/bulk').send({ projectId, items, change: { status } }).expect(200);
+    assert.equal(body.failed.length, 0);
+  };
+  await bulk([card, second], otherDone);
+  assert.deepEqual(await report(), [second._id]);
+  await move('backlog');
+  await move(otherDone);
+  assert.deepEqual(await report(), [card._id, second._id]);
+  await Activity.updateMany({ project: projectId }, { $unset: { previousCategory: 1 } });
+  assert.deepEqual(await report(), [card._id, second._id]);
+  await move('backlog');
+  assert.deepEqual(await report(), [second._id]);
+  await move('done');
+  await age();
+  await move('backlog');
+  // Legacy four-column records did not store either category.
+  await move('done');
+  const last = await lastMove();
+  await Activity.updateOne({ _id: last._id }, { $unset: { category: 1, previousCategory: 1 } });
+  assert.deepEqual(await report(), [card._id]);
+});

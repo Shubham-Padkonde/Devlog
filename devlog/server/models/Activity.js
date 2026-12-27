@@ -25,10 +25,12 @@ const schema = new mongoose.Schema({
   at: { type: Date, required: true },
   status: String,
   category: String,
+  previousCategory: { type: String, enum: ['backlog', 'in-progress', 'review', 'done'] },
   role: { type: String, enum: ['member', 'viewer'] },
 }, { versionKey: false });
 
 schema.index({ project: 1, revision: 1, sequence: 1 }, { unique: true });
 schema.index({ project: 1, issue: 1, revision: -1, sequence: -1 });
 schema.index({ project: 1, status: 1, at: 1 }, { partialFilterExpression: { status: 'done' } });
+schema.index({ project: 1, category: 1, at: 1 });
 module.exports = mongoose.model('Activity', schema);

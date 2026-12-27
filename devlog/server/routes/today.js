@@ -198,17 +198,49 @@ async function seen(req, res) {
   res.sendStatus(204);
 }
 
+// New moves record the source category before the workflow can be remapped.
+// The original four-lane schema omitted category and only logged status changes.
+// A legacy custom destination needs the prior transition, even outside the window.
+// Without that evidence omit ambiguous moves instead of inventing a completion.
+async function completedInWindow(project, from, to, session) {
+  const at = { $gte: from, $lte: to };
+  const entered = await Activity.distinct('issue', {
+    project, at, $and: [
+      { $or: completedStatus },
+      { $or: [
+        { kind: 'issue.created' },
+        { kind: 'issue.moved', previousCategory: { $in: ['backlog', 'in-progress', 'review'] } },
+        { kind: 'issue.moved', previousCategory: null, category: null, status: 'done' },
+      ] },
+    ],
+  }).session(session);
+  const older = await Activity.aggregate([
+    { $match: { project, at, kind: 'issue.moved', category: 'done', previousCategory: null } },
+    { $lookup: {
+      from: 'activities', localField: 'issue', foreignField: 'issue', as: 'prior',
+      let: { rev: '$revision', seq: '$sequence' },
+      pipeline: [
+        { $match: { project, kind: { $in: ['issue.created', 'issue.moved'] }, $expr: { $or: [
+          { $lt: ['$revision', '$$rev'] },
+          { $and: [{ $eq: ['$revision', '$$rev'] }, { $lt: ['$sequence', '$$seq'] }] },
+        ] } } },
+        { $sort: { revision: -1, sequence: -1 } }, { $limit: 1 },
+        { $project: { lane: { $ifNull: ['$category', '$status'] } } },
+      ],
+    } },
+    { $match: { 'prior.lane': { $in: ['backlog', 'in-progress', 'review'] } } },
+    { $group: { _id: '$issue' } },
+  ]).session(session);
+  return entered.concat(older.map(row => row._id));
+}
+
 async function handoff(req, res) {
   const { hours } = z.strictObject({ hours: z.enum(['24', '168']).default('24') }).parse(req.query);
   const result = await snapshot(async (session) => {
     const project = await projectFor(req.user, req.params.id, false, session);
     const to = new Date();
     const from = new Date(to.getTime() - Number(hours) * 3600000);
-    // Reopened work is excluded. Completing it twice still produces one line.
-    const done = await Activity.distinct('issue', {
-      project: project._id, at: { $gte: from, $lte: to }, $or: completedStatus,
-      kind: { $in: ['issue.created', 'issue.moved'] },
-    }).session(session);
+    const done = await completedInWindow(project._id, from, to, session);
     const completed = await Issue.find({ project: project._id, _id: { $in: done }, $or: completedStatus })
       .select(summary).sort('issueId').lean().session(session);
     const blocked = await Issue.find({

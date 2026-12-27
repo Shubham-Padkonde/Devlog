@@ -13,13 +13,13 @@ async function transition(issue, lane, order, session) {
     }
     return [];
   }
-  const wasDone = completed(issue);
+  const previousCategory = issue.category ?? issue.status;
   issue.set({ status: lane.id, category: lane.category, order });
   touch(issue);
   await updateClock(issue, session);
   await issue.save({ session });
-  const events = [{ kind: 'issue.moved', issue: issue._id, status: lane.id, category: lane.category }];
-  if (wasDone !== completed(issue)) await refreshDependents(issue, session, events);
+  const events = [{ kind: 'issue.moved', issue: issue._id, status: lane.id, category: lane.category, previousCategory }];
+  if ((previousCategory === 'done') !== completed(issue)) await refreshDependents(issue, session, events);
   return events;
 }
 module.exports = { transition };
