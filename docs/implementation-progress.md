@@ -308,3 +308,27 @@ Existing archives remain valid. Startup creates the additional pull-link indexes
 Screenshots from the fictional test provider and test board cover [owner sync](engineering/sync.png), [sync on a phone](engineering/sync-mobile.png), [closure with no unfinished work](planning/zero-carryover.png) and [mobile grouping after a remote change](planning/filtered-mobile.png).
 
 Before starting Milestone 6, all 187 server cases passed and the separate 9,416,710-byte recovery test passed. Chromium covered 68 distinct cases across two runs. The first non-engineering run passed 63 of 65 with timeouts in bulk undo and mobile deletion on the loaded shared host. Both passed on a single worker with unchanged assertions, together with the duplicate-name, all-Done and mobile filter regressions. All three engineering cases passed on a fresh production build with axe-core. Rechecked the 42 targeted provider and worker cases after final edits. Lint, production build and the mock rollout and rollback passed. The 52,000-record sprint report returned 23,850 bytes and rendered in 39 ms after data arrival on this run.
+
+## Milestone 6 · Usability and pilot readiness · 27 December 2026
+
+[Measured rehearsal, screenshots and commands](pilot-results.md) · [Five-team protocol and blank feedback form](pilot-guide.md) · [Operations](operations.md#milestone-6-rollout-and-recovery) · [Branch checks](https://github.com/Shubham-Padkonde/Devlog/actions?query=branch%3Adevelopment%2Ftrustworthy-handoff)
+
+### Audit and implementation
+
+| Surface | Already working at the review | Delivered here |
+| --- | --- | --- |
+| Entry, Projects and Team | Project creation, invitation acceptance, private sample and Jira workflow | [First-login guidance](inbox.md), join path, dismissible checklist based on real work, Kanban by default and optional sprint setup |
+| Today and handoff | Assignment and review queue, mentions, activity and position restoration | [Priority filters](today.md), due and blocker context, active sprint links, recent issues checked against current permissions and reduced first-page activity lookups |
+| Notifications | Separate discussions, invitation records and per-project catch-up cursors | Transactional personal Inbox, assignment changes, decisions, mentions, comments, blocking changes, due alerts and owner-only automation failures, per-account preferences, cursor pages, grouped read controls, cross-tab counts and revocation |
+| Creation, navigation and commands | Global create shortcut, project picker, search, field conflicts and version checks | [Command palette](productivity.md), confirmation for changes, saved views, mobile focus, shortcut opt-out, recent project, per-project drafts and explicit recovery from disconnection, lost replies and stale sessions |
+| Recovery | Format 6 and isolated archive verification | Format 7 stores recipient records and private preferences, keeps older snapshots readable, expires restored invitations and supports optional offline initialization of existing active tasks |
+
+A notification records who should be told, its source and when it becomes visible. The issue and event commit together. Reads resolve a title under the current membership. Stable recipient and source keys prevent a retried event from producing a second message. Marking it read has no effect on whether a review is still required. Drafts stay in the authenticated tab's memory. Reloading clears them. A disconnected client cannot learn about a remote revocation until contact resumes.
+
+### Verification and limits
+
+The local server suite passed 197 cases. The separate MongoDB Database Tools job passed with 9,416,747 compressed bytes. It compared populated inbox rows and checked access after restoration. The combined Chromium run passed 81 cases, including the pilot. These are 279 distinct checks. Repeated targeted tests and the extra timing fixture are excluded from the total. Lint, production build and mock rollout and rollback passed. Rechecked the project-switch command race on a fresh build and the post-restore Member and Viewer roster assertions separately.
+
+First project creation and a visible saved issue took 3.055 seconds on a scripted run. The integrated Today endpoint returned its first page at 161.7 ms p95 across ten concurrent readers. Inbox page 1,201 examined 21 documents. The exact count scanned 25,001 index keys. The sprint summary still reached 1,149 ms p95 on the high-turnover fixture. See the [results](pilot-results.md) for baseline changes, outliers and the distinction between loopback automation and human task times.
+
+Axe-core found no violations in 18 selected states. Manual assistive-technology testing, physical devices, a live provider, production performance, human onboarding time, satisfaction and adoption remain unverified. No teams were contacted. Validate these separately before any broader rollout. No later milestone was started.

@@ -2,6 +2,10 @@
 
 A project board for engineering teams. Start with four columns, tailor a workflow, link issues and resolve reviews. Board and list views use the same data. The separate My issues view follows the signed-in person across projects.
 
+## Start a project and find your work
+
+Follow the [first-project walkthrough](docs/inbox.md) to create a board, accept an invitation or try fictional data. [Today](docs/today.md) prioritizes work and reviews. [Inbox](docs/inbox.md#work-through-notifications) holds read and unread notifications. Use [Ctrl/Cmd K](docs/productivity.md) to find an issue, open a saved view or make a confirmed change. The [pilot guide](docs/pilot-guide.md) includes tasks and a blank observation form. See [the simulated results](docs/pilot-results.md) for measured timings, limitations and verification instructions.
+
 ## Review work across time zones
 
 Open an issue, choose a teammate and select **Request review**. The reviewer can open **Today**, read new activity and respond to the current issue version. Marking an update seen leaves the request open. **Prepare handoff** creates an editable, linked project summary to preview and copy. The original board remains the default unless you choose **Start here on this device** in Today.
