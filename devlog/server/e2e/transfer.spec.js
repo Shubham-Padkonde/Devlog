@@ -131,13 +131,24 @@ test('an owner reconciles alias links, historical authors, exports, repeated row
   await expect(drawer.locator('.comment').last()).toContainText('Alex');
   await expect(drawer.locator('.comment').last()).toContainText('Imported from Jira');
   await field(drawer, 'Comment').fill('Retain this local decision.');
+  // The textarea itself contains the draft. Wait for the committed response
+  // and the third discussion entry before leaving the page to export.
+  const posted = page.waitForResponse(response =>
+    response.request().method() === 'POST' && /\/api\/issues\/[a-f0-9]{24}\/comments$/.test(response.url()));
   await button(drawer, 'Comment').click();
-  await expect(drawer).toContainText('Retain this local decision.');
+  expect((await posted).ok()).toBe(true);
+  const comments = drawer.locator('.comment .copy');
+  await expect(comments).toHaveCount(3);
+  await expect(comments.last()).toHaveText('Retain this local decision.');
+  await expect(field(drawer, 'Comment')).toHaveValue('');
   await page.goto(url + '/projects');
   await button(page, 'Export ' + name).click();
   const json = JSON.parse(await download(page, button(drawer, 'Download JSON')));
   expect(json.issues).toHaveLength(6);
   expect(json.project.name).toBe(name);
+  const thread = json.issues.find(issue => issue.originalKey === 'ORBIT-2').comments;
+  expect(thread).toHaveLength(3);
+  expect(thread[2]).toMatchObject({ text: 'Retain this local decision.', imported: false });
   const csv = await download(page, button(drawer, 'Download CSV'));
   expect(csv).toContain('Retain this local decision.');
   expect(csv).toContain('ORBIT-2');
@@ -156,5 +167,6 @@ test('an owner reconciles alias links, historical authors, exports, repeated row
   await expect(row(page, 'ORBIT-4')).toContainText('Removed');
   await expect(row(page, 'ORBIT-4').getByRole('link')).toHaveCount(0);
   await row(page, 'ORBIT-2').getByRole('link').click();
-  await expect(drawer).toContainText('Retain this local decision.');
+  await expect(comments).toHaveCount(3);
+  await expect(comments.last()).toHaveText('Retain this local decision.');
 });
