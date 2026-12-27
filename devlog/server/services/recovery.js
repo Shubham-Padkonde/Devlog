@@ -5,9 +5,10 @@ const { filters } = require('./issueList');
 const legacy = ['users', 'projects', 'issues', 'sequences', 'receipts'];
 const handoff = [...legacy, 'activities', 'reviews'];
 const teamwork = [...handoff, 'comments', 'savedviews'];
-const names = [...teamwork, 'importjobs', 'importrows'];
-const format = 4;
-const manifests = new Map([[2, handoff], [3, teamwork], [format, names]]);
+const migration = [...teamwork, 'importjobs', 'importrows'];
+const names = [...migration, 'sprints', 'sprintfacts', 'releases'];
+const format = 5;
+const manifests = new Map([[2, handoff], [3, teamwork], [4, migration], [format, names]]);
 
 function countsOf(records) {
   return Object.fromEntries(names.map((name) => [name, records[name].length]));
@@ -186,6 +187,95 @@ function checkImports({ importjobs, importrows }, account, projects, issues) {
 
 // Validate before creating the destination. Former members can be authors, but
 // only current members can be assigned work or hold an outstanding review.
+// Check the immutable scope log independently of the mutable board. A deleted
+// card may leave measurements, but never a reference in an active scope.
+function checkPlanning(rows, projects, issues, collaborator, author) {
+  const sprints = byId(rows.sprints);
+  const releases = byId(rows.releases);
+  const active = new Set();
+  const history = new Map();
+  const assigned = new Map();
+  const date = value => value instanceof Date && Number.isFinite(+value);
+  const day = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().startsWith(value);
+  const measure = (value, max = Number.MAX_SAFE_INTEGER) =>
+    value == null || (Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= max);
+  const estimates = row => measure(row.hours, 10000) && measure(row.points, 1000);
+  requireLink(sprints.size === rows.sprints.length && releases.size === rows.releases.length);
+  for (const r of rows.releases) {
+    const project = projects.get(String(r.project));
+    requireLink(project && collaborator(project, r.owner) && r.name && day(r.targetDate));
+  }
+  for (const [key, s] of sprints) {
+    const p = projects.get(String(s.project));
+    const days = (Date.parse(s.endDate) - Date.parse(s.startDate)) / 86400000;
+    requireLink(p && s.name && s.goal && day(s.startDate) && day(s.endDate) && days >= 0 && days < 90 &&
+      measure(s.capacity, 1000000) && ['planned','active','closed'].includes(s.state));
+    requireLink(s.state === 'planned' ? !s.startedAt : date(s.startedAt));
+    if (s.state === 'active') {
+      requireLink(p.planning && !active.has(String(s.project)));
+      active.add(String(s.project));
+    }
+    if (s.state === 'closed') {
+      requireLink(date(s.closedAt) && s.closedAt >= s.startedAt && (!s.destination ||
+        (!same(s.destination, key) && same(sprints.get(String(s.destination))?.project, s.project))));
+    } else requireLink(!s.closedAt && !s.destination);
+    history.set(key, []);
+    assigned.set(key, new Set());
+  }
+  for (const i of rows.issues) {
+    requireLink(estimates(i) && (i.planOrder == null || Number.isFinite(Number(i.planOrder))));
+    if (i.release) requireLink(same(releases.get(String(i.release))?.project, i.project));
+    if (i.sprint) {
+      const sprint = sprints.get(String(i.sprint));
+      requireLink(sprint && same(sprint.project, i.project) && sprint.state !== 'closed' && i.planOrder != null);
+      assigned.get(String(i.sprint)).add(String(i._id));
+    }
+  }
+  for (const f of rows.sprintfacts) {
+    const s = sprints.get(String(f.sprint));
+    const i = issues.get(String(f.issue));
+    const p = projects.get(String(f.project));
+    requireLink(s && same(s.project, f.project) && author(p, f.actor) && f.issue && f.issueId &&
+      (!i || (same(i.project, f.project) && i.issueId === f.issueId)) &&
+      Number.isSafeInteger(Number(f.revision)) && Number(f.revision) > 0 && Number(f.revision) <= Number(p.revision) &&
+      date(f.at) && f.at >= s.startedAt && (!s.closedAt || f.at <= s.closedAt) &&
+      categories.includes(f.category) && estimates(f) && f.blockedMs != null && measure(f.blockedMs) &&
+      measure(f.cycleMs) && measure(f.leadMs));
+    history.get(String(f.sprint)).push(f);
+  }
+  for (const [key, facts] of history) {
+    const s = sprints.get(key);
+    const current = assigned.get(key);
+    requireLink(current.size <= 1000);
+    if (s.state === 'planned') { requireLink(!facts.length); continue; }
+    facts.sort((a,b) => Number(a.revision) - Number(b.revision));
+    requireLink(facts[0]?.kind === 'commit');
+    const open = new Set();
+    const last = new Map();
+    let finish;
+    for (const f of facts) {
+      const id = String(f.issue);
+      const revision = Number(f.revision);
+      requireLink(last.get(id) !== revision && (!finish || f.kind === 'finish'));
+      last.set(id, revision);
+      if (f.kind === 'commit' || f.kind === 'add') {
+        requireLink(!open.has(id) && f.category !== 'done');
+        if (f.kind === 'commit') requireLink(revision === Number(facts[0].revision) && +f.at === +s.startedAt);
+        open.add(id);
+      } else {
+        requireLink(open.has(id) && ['delete','remove','move','estimate','finish'].includes(f.kind));
+        if (f.kind === 'finish') {
+          finish ??= revision;
+          requireLink(s.state === 'closed' && +f.at === +s.closedAt && revision === finish);
+        }
+        if (['delete','remove','finish'].includes(f.kind)) open.delete(id);
+      }
+    }
+    requireLink(open.size === current.size && [...open].every(id => current.has(id)));
+  }
+}
+
 function checkLinks(rows) {
   const users = byId(rows.users);
   const projects = byId(rows.projects);
@@ -219,6 +309,7 @@ function checkLinks(rows) {
   checkGraph(issues, (issue) => issue.parent == null ? [] : [issue.parent]);
   checkGraph(issues, (issue) => issue.blockedBy ?? []);
   checkImports(rows, account, projects, issues);
+  checkPlanning(rows, projects, issues, collaborator, author);
   const comments = byId(rows.comments);
   requireLink(comments.size === rows.comments.length);
   const threads = new Map();

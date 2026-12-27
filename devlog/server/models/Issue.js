@@ -21,6 +21,11 @@ const issueSchema = new mongoose.Schema(
     category: { type: String, enum: ['backlog', 'in-progress', 'review', 'done'] },
     type: { type: String, enum: ['Bug', 'Task', 'Story', 'Epic'], default: 'Task' },
     labels: { type: [String], default: undefined },
+    sprint: mongoose.Schema.Types.ObjectId,
+    release: mongoose.Schema.Types.ObjectId,
+    planOrder: Number,
+    points: { type: Number, min: 0, max: 1000 },
+    hours: { type: Number, min: 0, max: 10000 },
     originalKey: String,
     sourceAssignee: String,
     sourceReporter: String,
@@ -65,6 +70,10 @@ issueSchema.statics.versionFields = (contentChanged) => {
   };
 };
 
+// Include the two open-work fields so a deep backlog page can count and
+// select IDs from the index without loading the preceding issue documents.
+issueSchema.index({ project: 1, sprint: 1, planOrder: 1, _id: 1, category: 1, status: 1 });
+issueSchema.index({ project: 1, release: 1, _id: 1 });
 issueSchema.index({ project: 1, status: 1, order: 1, _id: 1 });
 issueSchema.index({ project: 1, originalKey: 1 }, { partialFilterExpression: { originalKey: { $exists: true } } });
 issueSchema.index({ project: 1, blockedBy: 1 });

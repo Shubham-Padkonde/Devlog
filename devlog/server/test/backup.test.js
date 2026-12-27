@@ -39,6 +39,20 @@ async function teamwork(project, issues, ownerLogin, reviewerLogin, reviewer, gu
     const lane = updated.workflow[1];
     const blocker = '/api/issues/' + issues.at(-1)._id;
     await owner.post(blocker + '/move').send({ status: lane.id, expectedRevision: updated.revision }).expect(200);
+    const mutate = async (route, data) => {
+      const { body } = await owner.get(path).expect(200);
+      return (await owner.post(path + route).send({ ...data, expectedRevision: body.revision }).expect(200)).body.id;
+    };
+    await mutate('/planning', { action: 'toggle', enabled: true });
+    const sprint = await mutate('/planning', { action: 'create', name: 'Rehearsal',
+      goal: 'Prepare the catalog', startDate: '2026-04-01', endDate: '2026-04-14' });
+    const item = String(issues[10]._id);
+    await mutate('/planning', { action: 'plan', items: [{ id: item, expectedVersion: 0 }],
+      change: { sprint, points: 3, hours: 4.5 } });
+    await mutate('/planning', { action: 'start', sprint });
+    const release = await mutate('/releases', { action: 'create', name: 'Catalog',
+      owner: reviewer.id, targetDate: '2026-04-16' });
+    await mutate('/releases', { action: 'assign', release, items: [{ id: item, expectedVersion: 1 }] });
     const { body: parented } = await owner.post(card + '/links')
       .send({ kind: 'parent', target: issues[1]._id, expectedVersion: 0 }).expect(200);
     await owner.post(card + '/links')
@@ -60,7 +74,7 @@ async function teamwork(project, issues, ownerLogin, reviewerLogin, reviewer, gu
     await member.post(card + '/reviews/' + first.reviews[0]._id)
       .send({ action: 'changes', expectedVersion: first.__v }).expect(200);
     const { body: detail } = await ask();
-    return { path, card, blocker, lane, invite, shared, key, message, detail };
+    return { path, card, blocker, lane, invite, shared, key, message, detail, sprint, release };
   } finally {
     await source.close();
   }
@@ -220,7 +234,7 @@ test(
       project: project._id, issue: issues[0]._id, actor: owner._id, revision: 1, sequence: 0,
       kind: 'issue.moved', status: 'backlog', at: new Date(),
     });
-    const { path: projectPath, card, blocker, lane, invite, shared, key, message, detail } =
+    const { path: projectPath, card, blocker, lane, invite, shared, key, message, detail, sprint, release } =
       await teamwork(project, issues, credentials, reviewerLogin, reviewer, guest);
     const ledger = ['importjobs', 'importrows'];
     for (const name of ledger) assert.equal(await db.collection(name).countDocuments(), 0);
@@ -231,7 +245,7 @@ test(
     ));
     const expected = await counts();
     for (const name of ['users', 'projects', 'issues', 'sequences', 'receipts', 'activities',
-      'reviews', 'comments', 'savedviews']) assert(expected[name] > 0, name);
+      'reviews', 'comments', 'savedviews', 'sprints', 'sprintfacts', 'releases']) assert(expected[name] > 0, name);
     assert.equal(expected.importjobs, 2);
     assert.equal(expected.importrows, 1150);
     service = await start({
@@ -258,7 +272,7 @@ test(
       '--nsTo=restored.*',
     ]);
     const target = mongoose.connection.client.db('restored');
-    for (const name of ledger) {
+    for (const name of [...ledger, 'sprints', 'sprintfacts', 'releases']) {
       const records = (database) => database.collection(name).find().sort({ _id: 1 }).toArray();
       assert.deepEqual(await records(target), await records(db));
     }
@@ -350,6 +364,17 @@ test(
     const { body: reply } = await member.post(card + '/comments').send({ text: 'Fixed' }).expect(200);
     assert.equal(reply.commentCount, 22);
     assert.equal(reply.comments.at(-1).position, 21);
+    assert((await restored.collection('sprints').indexes()).some(i =>
+      i.unique && i.key.project && i.partialFilterExpression.state === 'active'));
+    const reportPath = projectPath + '/sprints/' + sprint + '/report';
+    const originalScope = (await member.get(reportPath).expect(200)).body;
+    assert.equal(originalScope.totals.committed, 1);
+    assert.equal(originalScope.rows[0].points, 3);
+    const linked = await restored.collection('issues').findOne({ _id: issues[10]._id });
+    assert.equal(String(linked.release), release);
+    await api.post(projectPath + '/planning').send({ action: 'close', sprint, destination: null,
+      expectedRevision: originalScope.projectRevision }).expect(200);
+    assert.equal((await member.get(reportPath).expect(200)).body.totals.carryover, 1);
     const resumed = await checkTransfers(api, outsider, counts, migration);
     const { body: created } = await api.post('/api/issues').send({ projectId, title: 'After restore' }).expect(201);
     assert.equal(created.issueId, 'DL-' + (876 + issues.length + migration.receipt.totals.imported + resumed));

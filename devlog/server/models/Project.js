@@ -16,6 +16,7 @@ const projectSchema = new mongoose.Schema(
     // Existing projects have no viewers, so all previous members retain write access.
     mutedMentions: { type: [ObjectId], select: false },
     viewers: [{ type: ObjectId, ref: 'User' }],
+    planning: Boolean,
     sample: { type: Boolean, default: false },
     invitations: { type: [invitation], select: false, default: undefined },
     workflow: {

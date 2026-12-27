@@ -132,6 +132,9 @@ router.post('/', async (req, res) => {
     project.revision++;
     await project.save({ session });
     const issueId = await nextNumber(session);
+    if (project.planning) {
+      input.planOrder = (await require('../services/planning').tail(project._id, null, session)) + 1024;
+    }
     const order = await append(projectId, input.status, session);
     const [issue] = await Issue.create(
       [{ ...input, issueId, order, contentVersion: 0, project: projectId, reporter: req.user._id }],
@@ -215,6 +218,9 @@ router.delete('/:id', (req, res) =>
       const { expectedVersion } = z.strictObject({ expectedVersion: version }).parse(req.body);
       if (expectedVersion !== issue.__v)
         fail(409, 'Issue changed. Review the latest version and confirm deletion again.');
+      if (issue.sprint) {
+        await require('../services/sprintFacts').onDelete(project, issue, req.user._id, session);
+      }
       const changes = await relations.unlinkDeleted(issue, session);
       await issue.deleteOne({ session });
       return changes;

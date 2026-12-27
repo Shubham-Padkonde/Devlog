@@ -96,7 +96,11 @@ router.post('/:id/members', async (req) => {
   fail(410, 'Refresh DevLog to request project access through an invitation.');
 });
 // Losing write access also releases work the person can no longer complete.
-async function releaseWork(project, member, session) {
+async function releaseWork(p, member, session) {
+  const project = p._id;
+  await require('../models/Release').updateMany(
+    { project, owner: member }, { $set: { owner: p.createdBy } }, { session }
+  );
   const assigned = await Issue.find({ project, assignee: member }).select('_id').session(session);
   const open = { project, status: 'open', $or: [{ requester: member }, { reviewer: member }] };
   const reviews = await Review.find(open).select('issue reviewer').session(session);
@@ -133,7 +137,7 @@ router.put('/:id/members/:userId', (req, res) =>
     const events = [{ kind: 'member.role', subject: member, role }];
     if (viewer) {
       p.viewers.push(member);
-      events.push(...await releaseWork(p._id, member, session));
+      events.push(...await releaseWork(p, member, session));
     } else p.viewers.pull(member);
     return { events };
   })
@@ -154,7 +158,7 @@ router.delete('/:id/members/:userId', (req, res) =>
       { session, timestamps: false });
     return {
       removed: member,
-      events: [{ kind: 'member.removed', subject: member }, ...await releaseWork(p._id, member, session)],
+      events: [{ kind: 'member.removed', subject: member }, ...await releaseWork(p, member, session)],
     };
   })
 );

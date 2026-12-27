@@ -26,6 +26,9 @@ async function history({ project, events = [], deletedProject, deletedIssue }, a
     if (deletedProject) {
       const source = await ImportJob.findOne(filter).select('owner site projectKey').session(session).lean();
       if (source) await require('./importPlan').invalidate(source, session);
+      for (const model of ['Sprint', 'SprintFact', 'Release']) {
+        await mongoose.model(model).deleteMany(filter, { session });
+      }
       await ImportRow.deleteMany(filter, { session });
       await ImportJob.deleteMany(filter, { session });
       await SavedView.deleteMany(filter, { session });
@@ -41,6 +44,7 @@ async function history({ project, events = [], deletedProject, deletedIssue }, a
   await Activity.insertMany(events.map((event, sequence) => ({
     ...event, project: project._id, revision: project.revision, sequence, actor, at,
   })), { session });
+  if (project.planning) await require('./sprintFacts').onMoves(project, events, actor, at, session);
 }
 
 // Store only an ID. A replay must still pass the current access policy.

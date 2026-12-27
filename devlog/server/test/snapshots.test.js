@@ -50,7 +50,7 @@ test(
     const stop = schedule({ db, server, secret, log, interval: 75 });
     const counts = {
       users: 1, projects: 1, issues: 1, sequences: 1, receipts: 1, activities: 0, reviews: 0,
-      comments: 0, savedviews: 0, importjobs: 0, importrows: 0,
+      comments: 0, savedviews: 0, importjobs: 0, importrows: 0, sprints: 0, sprintfacts: 0, releases: 0,
     };
     assert.deepEqual((await saved)[0], counts);
     const daily = await backups.findOne({ _id: new Date().toISOString().slice(0, 10) });
@@ -144,7 +144,7 @@ test('legacy archives export and recover without invented history, incomplete sn
   const restored = client.db('devlog_restore_legacy');
   assert.equal(await readDaily(db, secret, '2026-01-04'), archive);
   assert.deepEqual(await restore(restored, archive, secret), {
-    ...counts, activities: 0, reviews: 0, comments: 0, savedviews: 0, importjobs: 0, importrows: 0,
+    ...counts, activities: 0, reviews: 0, comments: 0, savedviews: 0, importjobs: 0, importrows: 0, sprints: 0, sprintfacts: 0, releases: 0,
   });
   assert.equal((await restored.collection('projects').findOne()).historyStartedAt, undefined);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'devlog-recovery-'));
@@ -295,7 +295,7 @@ test('v2 handoff snapshots keep embedded comments and open reviews without fabri
   const counts = await restore(null, archiveOf(rows, secret, 2), secret, { dryRun: true });
   assert.deepEqual(counts, {
     users: 4, projects: 1, issues: 1, sequences: 1, receipts: 0, activities: 1, reviews: 1,
-    comments: 0, savedviews: 0, importjobs: 0, importrows: 0,
+    comments: 0, savedviews: 0, importjobs: 0, importrows: 0, sprints: 0, sprintfacts: 0, releases: 0,
   });
 });
 
@@ -348,7 +348,7 @@ test('v3 restores workflow, graph, discussion, roles, saved views and indexes wh
   const rows = workspace();
   for (const [name, docs] of Object.entries(rows)) if (docs.length) await db.collection(name).insertMany(docs);
   const counts = Object.fromEntries(Object.entries(rows).map(([name, docs]) => [name, docs.length]));
-  Object.assign(counts, { importjobs: 0, importrows: 0 });
+  Object.assign(counts, { importjobs: 0, importrows: 0, sprints: 0, sprintfacts: 0, releases: 0 });
   const archive = archiveOf(rows, secret, 3);
   assert.deepEqual(await restore(null, archive, secret, { dryRun: true }), counts);
   assert.deepEqual(await target.listCollections().toArray(), []);
@@ -451,7 +451,15 @@ test('v4 validates reservations, mixed staged links and published identities bef
   await assert.rejects(restore(target, incomplete, secret), /Incomplete/);
 });
 
-test('v4 pauses queued and processing imports, keeps progress and restores the published ledger', async (t) => {
+test('a populated format 4 snapshot initializes the three new collections empty', async () => {
+  const secret = randomBytes(32).toString('hex');
+  const old = transferWorkspace();
+  const counts = await restore(null, archiveOf(old, secret, 4), secret, { dryRun: true });
+  assert.equal(counts.importrows, old.importrows.length);
+  assert.deepEqual([counts.sprints, counts.sprintfacts, counts.releases], [0,0,0]);
+});
+
+test('queued and processing imports recover paused with their progress and published ledger', async (t) => {
   const repl = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: '8.0.12' } });
   const client = new MongoClient(repl.getUri());
   t.after(async () => {
