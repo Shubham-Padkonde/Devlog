@@ -43,9 +43,21 @@ function pullSnapshot(p) {
 function checkSnapshot(c) {
   const id = integer(c?.id);
   const at = +instant(c.completed_at ?? c.updated_at ?? c.started_at ?? c.created_at);
-  const key = 'run:' + (c.app?.id == null ? 0 : integer(c.app.id)) + ':' + text(c.name, 256);
+  const app = c.app?.id == null ? 0 : integer(c.app.id);
+  const name = text(c.name, 256);
+  const suite = c.check_suite?.id ?? c.check_suite_id;
+  const workflow = c.workflow_id ?? c.workflow_run?.workflow_id ?? c.check_suite?.workflow_id;
+  const attempt = c.run_attempt ?? c.workflow_run?.run_attempt;
+  const identities = [];
+  if (suite != null) identities.push('suite #' + integer(suite));
+  if (workflow != null) identities.push('workflow #' + integer(workflow));
+  // The old run: prefix identifies evidence with no suite or workflow.
+  // Keep that namespace separate from verifiable, scoped checks.
+  const scoped = identities.length > 0;
+  const key = scoped ? ['check', app, suite ?? 0, workflow ?? 0, name].join(':') : 'run:' + app + ':' + name;
   const value = !c.conclusion ? 'pending' : ['neutral', 'skipped', 'success'].includes(c.conclusion) ? 'success' : 'failure';
-  return { key, id, at, value };
+  return { key, id, at, value, ...(scoped && { label: [name, ...identities].join(' · ') }),
+    ...(attempt != null && { attempt: integer(attempt) }) };
 }
 function statusSnapshot(c) {
   if (!['success', 'pending', 'failure', 'error'].includes(c?.state)) invalid();
@@ -60,22 +72,58 @@ function reviewSnapshot(r) {
   if (!['approved', 'changes_requested', 'commented', 'dismissed'].includes(value)) invalid();
   return {
     key: text(r.user?.login, 128), id: integer(r.id), at: +instant(r.submitted_at),
+    ...(r.commit_id && { sha: sha(r.commit_id) }),
     value: value === 'dismissed' ? 'pending' : value,
   };
 }
 
-function latest(entries) {
+// The completion time describes the *end* of a run. Slow older runs can
+// finish after their replacements. Within a context use attempt, then run ID.
+function checkWinner(a, b) {
+  const order = (a.attempt ?? 1) - (b.attempt ?? 1) || a.id - b.id;
+  if (order) return order > 0 ? a : b;
+  if (a.value === 'pending' && b.value !== 'pending') return b;
+  if (b.value === 'pending' && a.value !== 'pending') return a;
+  const last = a.at >= b.at ? a : b;
+  return a.value === b.value ? last : { ...last, value: 'unknown' };
+}
+
+// Snapshots, live deliveries and ledger replay must choose the same winner.
+function combine(a, b) {
+  if (/^(check|run|status):/.test(a.key)) {
+    const winner = checkWinner(a, b);
+    // Without scope, a success may belong to an unrelated workflow. Keep
+    // pending signals distinguishable so their own final result can arrive.
+    if (a.key.startsWith('run:') && (a.id !== b.id || a.unscoped || b.unscoped)) {
+      if (winner.value === 'success') return { ...winner, value: 'unknown' };
+      if (winner.value === 'pending' && !winner.unscoped) return { ...winner, unscoped: true };
+    }
+    return winner;
+  }
+  // Decisions have their own clock. Comments are useful only when there
+  // is no decision. A dismissal replaces exactly its submitted review.
+  if (a.value === 'commented' && b.value !== 'commented') return b;
+  if (b.value === 'commented' && a.value !== 'commented') return a;
+  if (a.id === b.id && a.value !== b.value) {
+    const rank = ['commented', 'approved', 'changes_requested', 'pending'];
+    return rank.indexOf(a.value) > rank.indexOf(b.value) ? a : b;
+  }
+  return a.at > b.at || (a.at === b.at && a.id >= b.id) ? a : b;
+}
+
+function latest(entries, head) {
   const grouped = new Map();
-  for (const entry of entries.filter(Boolean).sort((a, b) => b.at - a.at || b.id - a.id)) {
+  for (const entry of entries) {
+    if (!entry || (head && entry.sha && entry.sha !== head)) continue;
     const current = grouped.get(entry.key);
-    // A general comment does not resolve a previous request for changes.
-    if (!current || (current.value === 'commented' && entry.value !== 'commented')) grouped.set(entry.key, entry);
+    grouped.set(entry.key, current ? combine(current, entry) : entry);
   }
   if (grouped.size > 100) fail(400, 'Too many checks or reviewers to resolve safely.');
-  return [...grouped.values()];
+  return [...grouped.values()].sort((a, b) => b.at - a.at || b.id - a.id);
 }
 function ciState(checks) {
   if (checks.some(c => c.value === 'failure')) return 'failure';
+  if (checks.some(c => c.value === 'unknown')) return 'unknown';
   if (checks.some(c => c.value === 'pending')) return 'pending';
   return checks.length ? 'success' : 'unknown';
 }
@@ -103,7 +151,9 @@ function normalize(kind, payload) {
     const at = new Date(action === 'dismissed' ? Math.max(review.at, +snap.updatedAt) : review.at);
     const trustedReview = (!association || ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association)) &&
       (!payload.review.commit_id || sha(payload.review.commit_id) === snap.sha);
-    return { kind, at, data: { ...data, review: review.value, reviewer: review.key, reviewId: review.id, trustedReview } };
+    return { kind, at, data: { ...data, review: action === 'dismissed' ? 'pending' : review.value,
+      reviewer: review.key, reviewId: review.id, reviewSubmittedAt: review.at,
+      ...(review.sha && { reviewSha: review.sha }), trustedReview } };
   }
   if (kind === 'push') {
     const ref = text(payload.ref, 1040);
@@ -120,7 +170,8 @@ function normalize(kind, payload) {
     if (kind === 'check_run' && !['created', 'completed', 'in_progress'].includes(action)) return null;
     const c = kind === 'status' ? statusSnapshot(payload) : checkSnapshot(payload.check_run);
     const head = kind === 'status' ? payload.sha : payload.check_run.head_sha;
-    return { kind, at: new Date(c.at), data: { sha: sha(head), check: c.key, checkId: c.id, ci: c.value } };
+    return { kind, at: new Date(c.at), data: { sha: sha(head), check: c.key, checkId: c.id, ci: c.value,
+      ...(c.label && { checkLabel: c.label }), ...(c.attempt && { attempt: c.attempt }) } };
   }
   if (kind === 'deployment_status') {
     const d = payload.deployment;

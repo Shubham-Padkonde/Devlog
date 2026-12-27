@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const mongoose = require('mongoose');
 const Project = require('../models/Project');
 const { Delivery, Connection } = require('../models/Engineering');
+const head = require('./githubHead');
 const { isViewer } = require('./access');
 
 const attempts = 4;
@@ -62,13 +63,22 @@ async function processOne(provider, io) {
       const project = current && await Project.findOne({
         _id: job.project, members: current.owner, createdBy: current.owner,
       }).session(session);
-      const outcome = !project || isViewer(project, owner)
+      const allowed = !!project && !isViewer(project, owner);
+      const conflict = allowed && await head.invalidate(row, session);
+      const outcome = !allowed
         ? { state: 'ignored', message: 'Owner or connection changed.' }
+        : conflict ? { state: 'ignored', message: 'Conflicting heads. Recheck GitHub. No automation executed.' }
         : await require('./engineeringActions').apply(row, current, project, session);
       row.set({ state: outcome.state, message: outcome.message, lease: undefined });
       await row.save({ session });
-      return project && { project, moved: outcome.moved };
+      return project && { project, moved: outcome.moved, conflict, serial: current.serial };
     }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
+    if (result?.conflict) {
+      // An unsuccessful read leaves the durable unverified state visible.
+      // The owner may retry from the reconciliation control.
+      try { await head.confirm(provider, repo, job, owner, result.serial); }
+      catch { /* Never log private provider details or replay this event. */ }
+    }
     if (result && io) {
       const { project, moved } = result;
       const rooms = project.members.map(id => 'user:' + id);

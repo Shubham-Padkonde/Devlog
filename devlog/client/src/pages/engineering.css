@@ -153,3 +153,20 @@
   }
   .eng-row time { margin: 0; }
 }
+
+.eng-sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.eng-sync > div { flex: 1 1 320px; }
+.eng-sync small, .eng-pull > small {
+  display: block;
+  color: var(--sub);
+  line-height: 1.55;
+}
+.eng-sync small { margin-top: 4px; }

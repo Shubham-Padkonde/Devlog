@@ -76,15 +76,21 @@ function webhook(provider, worker, io) {
     // The signed body hash also detects replays with a different transport ID.
     // Serialize with disconnect so a queued job cannot outlive its project.
     try {
-      await mongoose.connection.transaction(async session => {
+      const changed = await mongoose.connection.transaction(async session => {
         if (await Delivery.exists({ $or: [{ delivery }, { digest }] }).session(session)) return;
         const { project, generation } = target;
         const match = await Connection.updateOne({ ...scope, project, generation },
           { $inc: { serial: 1 } }, { session, timestamps: false });
-        if (match.matchedCount) await Delivery.create([{
+        if (!match.matchedCount) return;
+        const [job] = await Delivery.create([{
           project, generation, delivery, digest, repoId, installationId, ...event,
         }], { session });
+        return require('../services/githubHead').invalidate(job, session);
       });
+      if (changed) {
+        const p = await Project.findById(target.project).select('members');
+        if (p) notify(io, p);
+      }
     } catch (err) {
       if (err.code !== 11000) throw err;
     }

@@ -6,6 +6,7 @@ const Issue = require('../models/Issue');
 const { id, projectFor, fail, isViewer } = require('../services/access');
 const { statusKey, columns, column } = require('../services/workflow');
 const write = require('../services/write');
+const sync = require('../services/githubSync');
 const { stop, notify } = require('./githubWebhook');
 
 const positive = z.number().int().positive();
@@ -63,19 +64,27 @@ async function panel(req, conn) {
   const filter = scope(conn);
   const issue = req.params.issue;
   const records = await Link.find({ ...filter, issue, hidden: { $ne: true } })
-    .select('number title author state review ci branch sha reviews checks ciPartial warning deployed environment updatedAt -_id')
+    .select('number title author state review ci branch sha reviews checks ciPartial warning deployed environment updatedAt syncedAt syncedSha syncGeneration headPending -_id')
     .sort({ updatedAt: -1, _id: -1 }).limit(20).lean();
   // Keep the collapsed issue response bounded. Surface failures and requests
   // for changes first, before any passing checks or general comments.
   function signals(rows = []) {
     const important = row => Number(['failure', 'changes_requested'].includes(row.value));
     return rows.sort((a,b) => important(b) - important(a) || b.at - a.at).slice(0, 5)
-      .map(({ key, value }) => ({ name: key, state: value }));
+      .map(({ key, label, value }) => ({ name: label || key, state: value }));
   }
-  const pulls = records.map(({ checks, reviews, ...pull }) => ({
-    ...pull, checks: signals(checks), reviews: signals(reviews),
-    more: !!pull.ciPartial || checks?.length > 5 || reviews?.length > 5,
-  }));
+  const pulls = records.map(record => {
+    const { checks, reviews, syncGeneration, syncedSha, ...pull } = record;
+    const stale = sync.staleLink(record, conn);
+    if (pull.headPending) {
+      delete pull.environment;
+      delete pull.sha;
+      return { ...pull, stale, checks: [], reviews: [], ci: 'unknown', review: 'pending',
+        warning: false, deployed: false, more: false };
+    }
+    return { ...pull, stale, checks: signals(checks), reviews: signals(reviews),
+      more: !!pull.ciPartial || checks?.length > 5 || reviews?.length > 5 };
+  });
   const recent = await Delivery.find({ ...filter, 'results.issue': issue })
     .select('kind at data.number data.branch data.sha results').sort(sort).limit(20).lean();
   const activity = recent.map(row => ({
@@ -83,29 +92,6 @@ async function panel(req, conn) {
     message: row.results.find(result => String(result.issue) === issue)?.message,
   }));
   return { pulls, activity };
-}
-
-async function loadPull(provider, user, repo, number) {
-  const engine = require('../services/engineering');
-  const get = path => provider.get(user, repo, path);
-  const raw = await get('pulls/' + number);
-  if (raw?.base?.repo?.id !== repo.repoId || raw.number !== number) fail(404, 'Pull request unavailable.');
-  const pull = engine.pullSnapshot(raw);
-  const [reviewRows, runs, statuses] = await Promise.all([
-    get('pulls/' + number + '/reviews?per_page=100'),
-    get('commits/' + pull.sha + '/check-runs?per_page=100'),
-    get('commits/' + pull.sha + '/status?per_page=100'),
-  ]);
-  if (!Array.isArray(reviewRows) || !Array.isArray(runs?.check_runs) || !Array.isArray(statuses?.statuses))
-    fail(503, 'GitHub returned incomplete checks. Try again.');
-  // Incomplete evidence must not appear as a passing review or green CI.
-  if (reviewRows.length >= 100 || runs.total_count > 100 || statuses.total_count > 100 ||
-    runs.check_runs.length + statuses.statuses.length > 100)
-    fail(409, 'This pull request exceeds the review or check limit. Inspect it on GitHub.');
-  const reviews = engine.latest(reviewRows.map(row => engine.reviewSnapshot(row)).filter(Boolean));
-  const checks = engine.latest([...runs.check_runs.map(row => engine.checkSnapshot(row)),
-    ...statuses.statuses.map(row => engine.statusSnapshot(row))].filter(Boolean));
-  return { ...pull, reviews, checks, review: engine.reviewState(reviews), ci: engine.ciState(checks) };
 }
 
 function router(provider) {
@@ -122,11 +108,14 @@ function router(provider) {
     try {
       const { project, conn, repo } = await access(provider, req);
       const details = req.params.issue ? await panel(req, conn) : {};
-      res.json({ ...info(project), authorized: true, repository: repo,
+      const pending = details.pulls ? details.pulls.some(pr => pr.stale)
+        : await Link.exists({ ...scope(conn), hidden: false, syncGeneration: { $ne: conn.generation } });
+      res.json({ ...info(project), authorized: true, repository: repo, sync: sync.health(conn, pending),
         ...(owner(req, project) && { rules: conn.rules }), ...details });
     } catch (e) {
       if (!e.safe || ![403, 429, 503].includes(e.status)) throw e;
-      res.json({ ...info(initial.project), error: e.message });
+      const state = e.status === 429 ? 'limited' : e.status === 503 ? 'unavailable' : e.expired ? 'expired' : 'denied';
+      res.json({ ...info(initial.project), error: e.message, sync: { state } });
     }
   });
   api.post('/authorize', async (req, res) => {
@@ -159,6 +148,20 @@ function router(provider) {
     if (saved) notify(req.io, saved);
     res.json({ ok: true });
   }
+  api.post('/reconcile', async (req, res) => {
+    const { cursor } = z.strictObject({ cursor: z.number().int().nonnegative().default(0) }).parse(req.body);
+    const { conn, repo } = await access(provider, req, true);
+    const batch = await sync.readBatch(provider, req.user.id, repo, conn, cursor);
+    let saved;
+    await write(req, async session => {
+      const fresh = await current(req, true, session);
+      await sync.applyBatch(fresh.conn, conn, batch, session);
+      saved = fresh.project;
+      return { project: saved, resource: saved.id };
+    });
+    if (saved) notify(req.io, saved);
+    res.json({ ok: true });
+  });
   api.post('/connect', async (req, res) => {
     const { project } = await current(req, true);
     if (project.sample) fail(403, 'Use a regular project to connect a repository.');
@@ -170,7 +173,7 @@ function router(provider) {
       const scope = { project: project._id, repoId: input.repoId };
       await Connection.updateOne(scope, { $set: {
         ...input, active: true, generation: randomUUID(), owner: req.user._id, connectedAt: new Date(),
-      } }, { session, upsert: true, runValidators: true });
+      }, $unset: { syncedAt: 1, syncCursor: 1, syncStarted: 1 } }, { session, upsert: true, runValidators: true });
     });
   });
   api.post('/disconnect', async (req, res) => {
@@ -220,7 +223,7 @@ function router(provider) {
     await ensureIssue(req);
     const issue = req.params.issue;
     const filter = { ...scope(conn), issue, number };
-    const snapshot = action === 'link' && await loadPull(provider, req.user.id, repo, number);
+    const snapshot = action === 'link' && await sync.loadPull(provider, req.user.id, repo, number);
     await change(req, res, async (_, c, session) => {
       await ensureIssue(req, session);
       // Serialize a manual override with matching, delivery processing and revocation.
@@ -237,7 +240,10 @@ function router(provider) {
         if (existing && !existing.hidden) fail(409, 'This pull request is already linked.');
         if (await Link.countDocuments({ ...scope(c), number, hidden: { $ne: true } }).session(session) >= 100)
           fail(409, 'This pull request already references 100 issues.');
-        await Link.replaceOne(filter, { ...filter, ...snapshot, hidden: false, manual: true,
+        const evidence = sync.snapshotUpdate(snapshot, c.generation).$set;
+        // A manual link is not itself an opened webhook.
+        delete evidence.pullAt;
+        await Link.replaceOne(filter, { ...filter, ...evidence, hidden: false, manual: true,
           warning: false, deployed: false }, { upsert: true, session });
       }
       await Issue.updateOne({ _id: issue }, [{ $set: Issue.versionFields(false) }],

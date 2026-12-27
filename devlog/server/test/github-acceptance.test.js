@@ -116,7 +116,7 @@ test('authorized OAuth → one transition → CI → merge → verified deployme
   assert.equal((await latest()).state, 'open');
   assert.equal(await Activity.countDocuments({ issue: item._id, kind: 'issue.moved' }), 1);
   const check = (id, conclusion) => ({ action: 'completed',
-    check_run: { id, head_sha: sha, name: 'Build', conclusion, completed_at: now(1000 + id) } });
+    check_run: { id, check_suite: { id: 1 }, head_sha: sha, name: 'Build', conclusion, completed_at: now(1000 + id) } });
   await receive('check_run', check(100, 'failure'));
   assert.equal((await latest()).ci, 'failure');
   assert.equal((await latest()).warning, true);
@@ -269,5 +269,32 @@ test('encrypted recovery isolates credentials, revokes rules, checks link integr
   assert.equal((await target.collection('issues').findOne({ _id: new mongoose.Types.ObjectId(item._id) })).status, 'review');
   assert((await target.collection('engineeringconnections').indexes()).some(i => i.unique && i.key.repoId && i.partialFilterExpression));
   assert((await Connection.findOne(scope)).active);
+  await owner.post(path + '/disconnect').send({}).expect(200);
+});
+
+test('manual linking preserves independent suites, overlapping reruns and current-head decisions', async () => {
+  const { p, path } = await project();
+  const item = await issue(p.id, 'Manual link ordering');
+  const panel = path + '/issues/' + item._id;
+  const number = 451, pr = pull(number), sha = pr.head.sha;
+  fake.pulls.set(number, pr);
+  const build = (id, suite, conclusion, ms) => ({
+    id, app: { id: 16 }, name: 'build', check_suite: { id: suite }, head_sha: sha,
+    conclusion, completed_at: now(ms),
+  });
+  fake.checks.set(sha, [build(1, 31, 'failure', 1), build(2, 32, 'failure', 7), build(3, 32, 'success', 4)]);
+  fake.reviews.set(number, [
+    { id: 11, user: { login: 'hal' }, commit_id: sha, state: 'APPROVED', submitted_at: now(1) },
+    { id: 12, user: { login: 'hal' }, commit_id: sha, state: 'COMMENTED', submitted_at: now(2) },
+    { id: 13, user: { login: 'gia' }, commit_id: 'b'.repeat(40), state: 'CHANGES_REQUESTED', submitted_at: now(3) },
+  ]);
+  await owner.post(panel + '/link').send({ number }).expect(200);
+  const record = (await body(owner.get(panel))).pulls[0];
+  assert.equal(record.ci, 'failure');
+  assert.equal(record.checks.length, 2);
+  assert.match(record.checks[0].name, /build.*31/);
+  assert.match(record.checks[1].name, /build.*32/);
+  assert.deepEqual(record.checks.map(c => c.state), ['failure', 'success']);
+  assert.equal(record.review, 'approved');
   await owner.post(path + '/disconnect').send({}).expect(200);
 });

@@ -36,11 +36,21 @@ function Pull({ pull, repository, editable, panel }) {
           ? <span className="eng-badge positive"><Check size={13} />Deployed{environment && ' · ' + environment}</span>
           : <span className="eng-badge">Deployment unverified</span>}
       </div>
+      {pull.headPending ? (
+        <p role="status">Head verification pending. Ask the project owner to sync in GitHub settings.</p>
+      ) : (
+        <small>
+          {pull.stale && <strong>Data may be stale. </strong>}
+          {pull.syncedAt
+            ? <>Last successful sync <time dateTime={pull.syncedAt}>{when(pull.syncedAt)}</time></>
+            : 'Webhook activity only. No full sync yet.'}
+        </small>
+      )}
       {(pull.checks.length > 0 || pull.reviews.length > 0 || pull.more) && (
         <details>
           <summary>Checks and reviews</summary>
-          {pull.checks.map(check => (
-            <div className="eng-row" key={check.name}>
+          {pull.checks.map((check, i) => (
+            <div className="eng-row" key={check.name + i}>
               <bdi>{check.name.replace(/^(run:\d+:|status:)/, '')}</bdi> · {checks[check.state]}
             </div>
           ))}

@@ -12,6 +12,7 @@ const rule = new Schema({
 const connection = new Schema({
   ...scope, owner: required(ObjectId), installationId: required(Number),
   active: Boolean, generation: required(String), connectedAt: Date, rules: [rule],
+  syncedAt: Date, syncCursor: Number, syncStarted: Date,
   serial: { type: Number, default: 0 },
 }, { timestamps: true });
 const exclusive = { unique: true, partialFilterExpression: { active: true } };
@@ -26,8 +27,11 @@ const link = new Schema({
   title: String, author: String, state: String, branch: String, sha: String, mergeSha: String,
   trusted: Boolean, movedVersion: Number, pullAt: Date, updatedAt: Date, review: String, ci: String, ciPartial: Boolean,
   warning: Boolean, deployed: Boolean, environment: String, reviewAt: Date, ciAt: Date,
+  syncedAt: Date, syncedSha: String, syncGeneration: String, headPending: Boolean,
   deployedAt: Date, checks: Mixed, reviews: Mixed, moveAt: Date,
 }, { minimize: false });
+link.index({ project: 1, repoId: 1, hidden: 1, number: 1 });
+link.index({ project: 1, repoId: 1, hidden: 1, syncGeneration: 1 });
 link.index({ project: 1, repoId: 1, issue: 1, number: 1 }, { unique: true });
 link.index({ project: 1, repoId: 1, issue: 1, moveAt: -1 });
 for (const key of ['number', 'sha', 'mergeSha']) link.index({ project: 1, repoId: 1, [key]: 1 });

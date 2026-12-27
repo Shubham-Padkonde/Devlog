@@ -36,6 +36,16 @@ Choose **Disable** under **Project rules** to stop future actions. Existing chan
 
 [Preview before enabling](engineering/automation.png) · [Execution history](engineering/history.png)
 
+## Check synchronization
+
+**Refresh** checks your repository access and reloads the activity already recorded in DevLog. **Sync pull requests** on the project’s **GitHub** page lets the owner fetch current pull request details, checks, statuses and reviews directly from GitHub. Select **Continue sync** for each subsequent group of up to three different linked pull requests. A failed group leaves its previous data intact. Fix the reported problem and try again. You can leave the page and resume later.
+
+The project shows the last time all groups finished successfully. The issue shows the time each pull request was checked. Data may be stale after 15 minutes, after reconnection or when the head commit changes. A webhook can still supply recent activity between syncs. If **Head verification pending** appears, DevLog has conflicting commit information and withholds checks, reviews and deployment claims until GitHub confirms the revision.
+
+Sync only checks existing visible links. It never moves cards, runs missed rules, links previously unknown work or infers deployment. Compare any missing work with GitHub and make the appropriate board changes yourself. Independent check suites can have the same job name. Their suite or workflow numbers distinguish them. When check evidence conflicts without a reliable identity, inspect **CI unknown** in GitHub. A review comment by itself cannot resolve an earlier request for changes.
+
+[Desktop sync controls](engineering/sync.png) · [Phone sync controls](engineering/sync-mobile.png)
+
 ## Recover access or disconnect
 
 - Use **Refresh** to recheck access. If the grant has expired, choose **Authorize GitHub** again. If access is denied, check your repository permissions and that the installation still includes the repository.

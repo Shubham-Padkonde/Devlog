@@ -52,7 +52,8 @@ async function superseded(job, session) {
 
 async function linksFor(job, ids, session) {
   const { data } = job;
-  if (data.number && await superseded(job, session)) return { links: [] };
+  const stale = data.number && await superseded(job, session);
+  if (stale && job.kind !== 'pull_request_review') return { links: [] };
   const filter = data.number ? { number: data.number }
     : job.kind === 'deployment_status' ? { $or: [{ sha: data.sha }, { mergeSha: data.sha }] }
     : { sha: data.sha };
@@ -60,8 +61,10 @@ async function linksFor(job, ids, session) {
   const links = await Link.find({ ...where, hidden: { $ne: true } }).limit(101).session(session);
   let overflow = false;
   if (links.length > 100) fail(400, 'Too many linked issues.');
-  if (data.number && data.trusted && ids.size) {
-    if (links.some(l => l.updatedAt > new Date(data.updatedAt))) return { links: [] };
+  // A newer title edit fences automatic linking. It cannot invalidate an
+  // independently submitted review for an already linked, unchanged head.
+  if (data.number && data.trusted && ids.size && !stale &&
+      !links.some(l => l.updatedAt > new Date(data.updatedAt))) {
     // Suppressed links do not consume the visible limit. Avoid fetching a
     // lifetime of unlinks by asking only about the candidate issues.
     const hidden = await Link.find({ ...where, issue: { $in: [...ids] }, hidden: true })
@@ -99,8 +102,9 @@ function updatePull(link, job, prior) {
     // ties over an open state. A repeated transition never executes twice.
     if (+link.pullAt !== +at || !['closed','merged'].includes(data.state) || data.state === link.state) return false;
   }
-  if (link.sha !== data.sha) {
+  if (link.sha !== data.sha || link.headPending) {
     link.set({ checks: [], reviews: [], ci: 'unknown', review: 'pending', warning: false,
+      headPending: false, syncedSha: undefined, syncGeneration: undefined,
       ciAt: undefined, ciPartial: prior.partial, reviewAt: undefined, deployed: false, deployedAt: undefined, environment: undefined });
     for (const evidence of prior.rows) updateSignal(link, evidence, false);
   }
@@ -113,23 +117,26 @@ function updatePull(link, job, prior) {
 function updateSignal(link, job, review) {
   const { data, at } = job;
   const field = review ? 'reviews' : 'checks';
-  const values = link[field] || [];
+  let values = link[field] || [];
   const next = review
-    ? { key: data.reviewer, id: data.reviewId, at: +at, value: data.review }
-    : { key: data.check, id: data.checkId, at: +at, value: data.ci };
+    ? { key: data.reviewer, id: data.reviewId, at: data.reviewSubmittedAt ?? +at, value: data.review,
+      ...(data.reviewSha && { sha: data.reviewSha }) }
+    : { key: data.check, id: data.checkId, at: +at, value: data.ci,
+      ...(data.checkLabel && { label: data.checkLabel }), ...(data.attempt && { attempt: data.attempt }) };
   const old = values.find(v => v.key === next.key);
-  if (old) {
-    if (old.at > next.at || (!review && old.id > next.id)) return false;
-    if (old.at === next.at && old.id >= next.id) {
-      const finalized = !review && old.value === 'pending' && next.value !== 'pending';
-      if (old.id > next.id || (!finalized && data.action !== 'dismissed')) return false;
-    }
+  // Reaching the live bound must invalidate any apparent all-green result.
+  // Retain failing contexts first and require reconciliation for a clean bill.
+  if (!review && !old && values.length >= 100) {
+    link.ciPartial = true;
+    values = [...values].sort((a, b) => Number(b.value === 'failure') - Number(a.value === 'failure')).slice(0, 99);
   }
-  const entries = latest([next, ...values]);
+  const entries = latest([...values, next], review ? link.sha : undefined);
+  const winner = entries.find(v => v.key === next.key);
+  if (!winner || winner === old) return false;
   link.set(field, entries);
   if (review) {
     link.review = reviewState(entries);
-    if (!link.reviewAt || at > link.reviewAt) link.reviewAt = at;
+    link.reviewAt = new Date(entries[0].at);
   } else {
     const state = ciState(entries);
     link.ci = link.ciPartial && state !== 'failure' ? 'unknown' : state;
@@ -143,6 +150,7 @@ function updateSignal(link, job, review) {
 // cannot update this link. Reviews and checks keep a watermark per subject.
 function capture(link, job, prior) {
   const { kind, data, at } = job;
+  if (link.headPending && (kind !== 'pull_request' || !before(link.updatedAt, at))) return null;
   if (kind === 'pull_request') {
     if (!updatePull(link, job, prior)) return null;
     if (data.action === 'opened' && link.state === 'open' && (!link.reviewAt || at > link.reviewAt)) return 'opened';
@@ -161,7 +169,7 @@ function capture(link, job, prior) {
   }
   if (kind === 'deployment_status') return link.deployedAt >= at ? null : 'deployed';
   if (!updateSignal(link, job, false)) return null;
-  return data.ci === 'failure' ? 'failed' : 'observed';
+  return data.ci === 'failure' && link.ci === 'failure' ? 'failed' : 'observed';
 }
 
 async function execute(context, issue, link, trigger) {
@@ -213,7 +221,7 @@ async function apply(job, conn, project, session) {
   } else {
     const { links, overflow } = await linksFor(job, ids, session);
     if (overflow) limit = 'Link limit reached. Remove unused links and link manually.';
-    const prior = job.data.number && links.some(link => link.sha !== job.data.sha)
+    const prior = job.data.number && links.some(link => link.sha !== job.data.sha || link.headPending)
       ? await previousChecks(job, session) : null;
     for (const link of links) {
       const trigger = capture(link, job, prior);

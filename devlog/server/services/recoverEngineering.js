@@ -15,6 +15,8 @@ function validate(rows, projects, issues, check) {
   check(sources.size === connections.length && unique(active.map(c => c.project)) && unique(active.map(c => c.repoId)));
   for (const c of connections) {
     const p = projects.get(String(c.project));
+    check((!c.syncedAt || date(c.syncedAt)) && (!c.syncStarted || date(c.syncStarted)) &&
+      (c.syncCursor == null || Number(c.syncCursor) === 0 || validId(c.syncCursor)));
     check(p && !p.sample && same(c.owner, p.createdBy) && validId(c.repoId) && validId(c.installationId) &&
       typeof c.active === 'boolean' && typeof c.generation === 'string' && !!c.generation && date(c.connectedAt) &&
       Array.isArray(c.rules) && unique(c.rules.map(r => r.trigger)));
@@ -26,6 +28,8 @@ function validate(rows, projects, issues, check) {
   check(unique(links.map(l => scope(l) + '/' + l.issue + '/' + l.number)));
   for (const l of links) {
     const issue = issues.get(String(l.issue));
+    check((!l.syncedAt || date(l.syncedAt)) && (!l.syncedSha || /^[a-f0-9]{40}$/.test(l.syncedSha)) &&
+      (!l.headPending || (l.ci === 'unknown' && !l.deployed && !l.checks?.length && !l.reviews?.length)));
     check(sources.has(scope(l)) && validId(l.repoId) && issue && same(issue.project, l.project) && validId(l.number) &&
       ['draft','open','merged','closed'].includes(l.state) && /^[a-f0-9]{40}$/.test(l.sha) &&
       typeof l.title === 'string' && typeof l.author === 'string' && date(l.updatedAt));

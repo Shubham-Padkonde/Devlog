@@ -66,6 +66,33 @@ function RepositoryPicker({ panel }) {
   );
 }
 
+function Sync({ panel }) {
+  const { data: { sync, owner }, action, busy, send } = panel;
+  const { state, cursor, lastSuccessAt } = sync;
+  const partial = state === 'partial';
+  return (
+    <div className="eng-sync">
+      <div>
+        <p role="status">
+          {state === 'stale' && <strong>Data may be stale. </strong>}
+          {partial && <strong>Synced through #{cursor}. More pull requests remain. </strong>}
+          {lastSuccessAt
+            ? <>Last successful sync <time dateTime={lastSuccessAt}>{when(lastSuccessAt)}</time></>
+            : 'No full sync yet'}
+        </p>
+        {owner
+          ? <small>Check up to three linked pull requests at a time. This never runs rules or moves issues.</small>
+          : <small>The project owner can sync linked pull requests.</small>}
+      </div>
+      {owner && (
+        <button className="btn" disabled={busy} onClick={() => send('reconcile', { cursor })}>
+          {action === 'reconcile' ? 'Syncing…' : partial ? 'Continue sync' : 'Sync pull requests'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Connection({ panel }) {
   const { data, busy, send, load, view } = panel;
   const [confirm, ask] = useState(false);
@@ -97,8 +124,9 @@ function Connection({ panel }) {
       ) : (
         <p>Ask the project owner to connect a GitHub repository.</p>
       )}
+      {linked && <Sync panel={panel} />}
       {configured && view === 'repositories' && <RepositoryPicker panel={panel} />}
-      {configured && !linked && (connected || owner) && view !== 'repositories' && (
+      {configured && !linked && (connected || owner) && !['limited', 'unavailable'].includes(data.sync?.state) && view !== 'repositories' && (
         <div className="eng-line">
           <button className="btn primary" disabled={busy} onClick={() => send('authorize')}>Authorize GitHub</button>
           {!connected && (

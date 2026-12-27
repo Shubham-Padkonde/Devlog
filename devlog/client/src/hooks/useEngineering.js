@@ -9,7 +9,7 @@ export default function useEngineering(project, issue, picker = false) {
   const read = useRef(null);
   const write = useRef(null);
   const [snapshot, show] = useState({});
-  const [busy, wait] = useState(false);
+  const [action, wait] = useState('');
   const [error, report] = useState('');
   const section = useRef(picker ? 'repositories' : '');
   const page = useRef(1);
@@ -88,7 +88,7 @@ export default function useEngineering(project, issue, picker = false) {
     const { signal } = controller;
     const version = read.current;
     report('');
-    wait(true);
+    wait(action);
     try {
       const path = (issue ? '/issues/' + issue : '') + '/' + action;
       const { data } = await api.post(base + path, body, {
@@ -111,9 +111,9 @@ export default function useEngineering(project, issue, picker = false) {
     } finally {
       if (!signal.aborted) {
         write.current = null;
-        wait(false);
+        wait('');
       }
     }
   }
-  return { ...snapshot, busy, error, send, load };
+  return { ...snapshot, busy: !!action, action, error, send, load };
 }

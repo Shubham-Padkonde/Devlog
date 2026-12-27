@@ -10,6 +10,10 @@ function stop(status, message, retryAfter) {
   throw Object.assign(Error(message), { safe: true, status, retryAfter });
 }
 const unavailable = () => stop(503, 'GitHub is unavailable. Try again later.');
+function expired() {
+  throw Object.assign(Error('GitHub authorization is missing or expired. Authorize GitHub again.'),
+    { status: 403, safe: true, expired: true });
+}
 const denied = () => stop(403, 'Authorize GitHub again and check access to the selected repository.');
 
 // No credentials in MongoDB, backups or Redis keys. Authenticate the namespace,
@@ -39,12 +43,12 @@ function grants(redis, config, origin) {
         if (consume) local.delete(name);
       }
     } catch { unavailable(); }
-    if (!value) denied();
+    if (!value) expired();
     try {
       return (await jwtDecrypt(value, key, {
         audience: name, keyManagementAlgorithms: ['dir'], contentEncryptionAlgorithms: ['A256GCM'],
       })).payload;
-    } catch { denied(); }
+    } catch { expired(); }
   }
   return { put, read };
 }
@@ -62,7 +66,8 @@ async function request(url, options, limit = 2 * 1024 * 1024) {
         const wait = Number(retry) || Math.ceil(Number(res.headers.get('x-ratelimit-reset')) - Date.now() / 1000);
         stop(429, 'GitHub rate limit reached. Try again later.', wait > 0 ? Math.min(wait, 3600) : 60);
       }
-      if (res.status === 401 || res.status === 403) denied();
+      if (res.status === 401) expired();
+      if (res.status === 403) denied();
       if (res.status === 404) stop(404, 'GitHub resource unavailable.');
       unavailable();
     }

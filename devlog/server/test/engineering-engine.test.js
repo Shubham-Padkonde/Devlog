@@ -61,7 +61,7 @@ const merge = p => ['pull_request', { action: 'closed', pull_request: {
   ...p, state: 'closed', merged: true, merge_commit_sha: 'c'.repeat(40),
 } }];
 function run(sha, name, id, conclusion, n) {
-  return ['check_run', { action: 'completed', check_run: { id, name, head_sha: sha, conclusion, completed_at: at(n) } }];
+  return ['check_run', { action: 'completed', check_run: { id, check_suite: { id: 1 }, name, head_sha: sha, conclusion, completed_at: at(n) } }];
 }
 async function enqueue([kind, payload]) {
   const event = normalize(kind, { ...payload, repository: { id: repoId } });
@@ -374,4 +374,137 @@ test('a same-second merge advances its own PR while a competing PR cannot win a 
   await processEvent(open(p));
   assert.equal(await status(), 'done');
   assert.equal(await Activity.countDocuments({ kind: 'issue.moved' }), 2);
+});
+
+const build = (sha, suite, id, conclusion, n, extra = {}) => ['check_run', {
+  action: 'completed', check_run: {
+    app: { id: 16 }, check_suite: { id: suite }, id, name: 'build', head_sha: sha,
+    conclusion, completed_at: at(n), ...extra,
+  },
+}];
+
+for (const replay of [false, true]) {
+  const source = replay ? 'historical replay' : 'live delivery';
+  async function processBuilds(p, inputs) {
+    if (!replay) await processEvent(open(p));
+    for (const input of inputs) await processEvent(input);
+    if (replay) await processEvent(open(p));
+    return Link.findOne({ number: p.number }).lean();
+  }
+
+  test(source + ' keeps independent build checks for the same app, SHA and job name', async () => {
+    const p = pr(1, at(1)), sha = p.head.sha;
+    const link = await processBuilds(p, [build(sha, 31, 1, 'failure', 2), build(sha, 32, 2, 'success', 3)]);
+    assert.equal(link.ci, 'failure');
+    assert.equal(link.warning, !replay);
+    assert.deepEqual(link.checks.map(c => c.id).sort(), [1, 2]);
+    await processEvent(build(sha, 31, 3, 'success', 5));
+    const fixed = await Link.findOne();
+    assert.equal(fixed.ci, 'success');
+    assert.equal(fixed.warning, false);
+    assert.deepEqual(fixed.checks.map(c => c.id).sort(), [2, 3]);
+  });
+
+  for (const reverse of [false, true]) test(source + ' orders overlapping attempts by run, ' +
+    (reverse ? 'newest first' : 'oldest first'), async () => {
+    const p = pr(1, at(1)), sha = p.head.sha;
+    const inputs = [
+      build(sha, 31, 1, 'failure', 8, { started_at: at(2) }),
+      build(sha, 31, 2, 'success', 5, { started_at: at(3) }),
+    ];
+    const link = await processBuilds(p, reverse ? inputs.reverse() : inputs);
+    assert.deepEqual(link.checks.map(c => c.id), [2]);
+    assert.equal(link.ci, 'success');
+    assert.equal(link.warning, false);
+    await processEvent(build(sha, 31, 4, 'failure', 10));
+    await processEvent(build(sha, 31, 3, 'success', 11));
+    assert.equal((await Link.findOne()).ci, 'failure');
+  });
+}
+
+test('incomplete identities and contradictory terminal evidence cannot turn CI green', async () => {
+  const p = pr(1, at(1)), sha = p.head.sha;
+  await processEvent(open(p));
+  await processEvent(build(sha, 31, 1, 'failure', 2, { check_suite: null }));
+  await processEvent(build(sha, 32, 2, 'success', 3, { check_suite: null }));
+  assert.equal((await Link.findOne()).ci, 'unknown');
+  const { checkSnapshot } = require('../services/engineering');
+  const rows = ['failure', 'success'].map(result => checkSnapshot(build(sha, 31, 3, result, 4)[1].check_run));
+  for (const order of [rows, [...rows].reverse()]) assert.equal(ciState(latest(order)), 'unknown');
+});
+
+const decision = (p, id, n, state, login = 'hal', commit = p.head.sha) => ['pull_request_review', {
+  action: state === 'dismissed' ? 'dismissed' : 'submitted', pull_request: p,
+  review: { id, state, submitted_at: at(n), user: { login }, commit_id: commit },
+}];
+
+for (const reverse of [false, true]) test('review decisions survive repeated comments, ' +
+  (reverse ? 'comments first' : 'decision first'), async () => {
+  const p = pr(1, at(1));
+  await processEvent(open(p));
+  const rows = [decision(p, 1, 2, 'changes_requested'), decision(p, 2, 3, 'commented'),
+    decision(p, 3, 4, 'commented')];
+  for (const row of reverse ? rows.reverse() : rows) await processEvent(row);
+  const link = await Link.findOne();
+  assert.equal(link.review, 'changes_requested');
+  assert.equal(link.reviews.length, 1);
+  assert.equal(await status(), 'in-progress');
+  await processEvent(decision(p, 4, 5, 'approved'));
+  await processEvent(decision(p, 5, 6, 'changes_requested', 'gia'));
+  assert.equal((await Link.findOne()).review, 'changes_requested');
+  await processEvent(decision(p, 5, 6, 'dismissed', 'gia'));
+  await processEvent(decision(p, 5, 6, 'changes_requested', 'gia'));
+  assert.equal((await Link.findOne()).review, 'approved');
+});
+
+test('a dismissal cannot erase a newer decision or carry a decision across head changes', async () => {
+  const p = pr(1, at(1));
+  await processEvent(open(p));
+  await processEvent(decision(p, 1, 2, 'changes_requested'));
+  await processEvent(decision(p, 2, 3, 'approved'));
+  await processEvent(decision({ ...p, updated_at: at(4) }, 1, 2, 'dismissed'));
+  assert.equal((await Link.findOne()).review, 'approved');
+  const sync = { ...p, updated_at: at(5), head: { ...p.head, sha: 'c'.repeat(40) } };
+  await processEvent(['pull_request', { action: 'synchronize', pull_request: sync }]);
+  await processEvent(decision(sync, 1, 2, 'changes_requested', 'hal', p.head.sha));
+  assert.equal((await Link.findOne()).review, 'pending');
+  assert.equal((await Link.findOne()).reviews.length, 0);
+});
+
+test('snapshot reduction separates workflows and lets explicit attempts outrank creation and finish times', () => {
+  const { checkSnapshot } = require('../services/engineering');
+  const row = (id, workflow, conclusion, attempt) => checkSnapshot({
+    id, name: 'build', app: { id: 16 }, check_suite: { id: 31 }, workflow_id: workflow,
+    run_attempt: attempt, conclusion, completed_at: at(id),
+  });
+  const rows = [row(5, 11, 'success', 1), row(4, 11, 'failure', 2), row(6, 12, 'success', 1)];
+  for (const order of [rows, [...rows].reverse()]) {
+    const checks = latest(order);
+    assert.deepEqual(checks.map(c => c.id).sort(), [4, 6]);
+    assert.equal(ciState(checks), 'failure');
+  }
+});
+
+test('a live 101st context cannot leave 100 green checks looking complete', async () => {
+  const p = pr(1, at(1));
+  await processEvent(open(p));
+  const checks = Array.from({ length: 100 }, (_, i) => ({
+    id: i + 1, key: 'status:job' + i, value: 'success', at: +new Date(at(2)),
+  }));
+  await Link.updateOne({ number: 1 }, { $set: { checks, ci: 'success' } });
+  await processEvent(build(p.head.sha, 31, 101, 'failure', 3));
+  const link = await Link.findOne();
+  assert.equal(link.ciPartial, true);
+  assert.equal(link.checks.length, 100);
+  assert.equal(link.ci, 'failure');
+  await processEvent(build(p.head.sha, 31, 102, 'success', 4));
+  assert.equal((await Link.findOne()).ci, 'unknown');
+});
+
+test('unscoped partial and completed records are deterministic even when interleaved', () => {
+  const initial = { key: 'run:16:build', id: 1, value: 'success', at: 1 };
+  const pending = { ...initial, id: 2, value: 'pending', at: 2 };
+  const result = { ...pending, value: 'failure', at: 3 };
+  assert.equal(ciState(latest([initial, pending, result])), 'failure');
+  assert.equal(ciState(latest([result, pending, initial])), 'failure');
 });
