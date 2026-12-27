@@ -24,4 +24,20 @@ Added an HTTP regression test using 1,024 fictional issues in the suite's dispos
 
 Run with Node 24 and server dependencies installed using `npm --prefix devlog/server test`. Supply only a fresh isolated Redis database through `TEST_REDIS_URL` for the shared-limit and socket cases. The complete CI workflow also builds the client and runs browser tests. No database migration or UI change is required for this checkpoint.
 
+### Verification on f6ed934
+
+[CI run 52067351779](https://github.com/Shubham-Padkonde/Devlog/actions/runs/52067351779) passed. The main server suite passed 28 tests with one queued restore test skipped in that job and passed in the separate restore job. All 12 browser scenarios passed. Lint, build, client asset checks and the mocked rollout and rollback rehearsal passed. No production database or live browser session was used.
+
+| Isolated measurement | p50 | p95 |
+| --- | ---: | ---: |
+| Manual first page, 60 of 1,024 issues | 14.9 ms | 35.4 ms |
+| Filtered newest first, 60 of 128 matches | 9.8 ms | 17.9 ms |
+| Dashboard runtime fixture, 30 requests | Not recorded | 11.1 ms |
+
+[Server and Playwright logs](https://github.com/Shubham-Padkonde/Devlog/actions/runs/52067351779/job/160993952316) and [restore log](https://github.com/Shubham-Padkonde/Devlog/actions/runs/52067351779/job/160993952144) are the source. These are serial loopback timings under CI load. They do not estimate production throughput, network time or performance under concurrent traffic. Variation in dashboard timings between runs does not demonstrate an improvement.
+
+The primary Render service follows `master` automatically with `devlog/server` as root, `npm install` as build and `npm start` as start command. PR previews are disabled. Keep changes on the development branch until release authorization. The test and documentation change can be reverted without touching the database.
+
+## Next checkpoint
+
 Product milestone acceptance criteria have not been transcribed yet. No product milestone is marked complete. Continue here with each milestone's commit, scope, tests, screenshots where applicable, migration and rollback steps, measurements and limitations.
