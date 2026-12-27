@@ -31,3 +31,7 @@
 .review-actions .btn:disabled {
   cursor: default;
 }
+.reviews details > .review-line + .review-line,
+.reviews details > .btn {
+  margin-top: 8px;
+}

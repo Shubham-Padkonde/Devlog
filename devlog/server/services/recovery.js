@@ -60,6 +60,11 @@ function checkLinks(rows) {
   for (const issue of rows.issues) {
     const project = projects.get(String(issue.project));
     requireLink(project && account(issue.reporter) && (!issue.assignee || member(project, issue.assignee)));
+    if (Object.hasOwn(issue, 'contentVersion')) {
+      const version = Number(issue.contentVersion);
+      requireLink(issue.contentVersion != null && Number.isSafeInteger(version) &&
+        version >= 0 && version <= Number(issue.__v));
+    }
     for (const comment of issue.comments || []) requireLink(account(comment.user));
     if (/^DL-\d+$/.test(issue.issueId)) requireLink(Number(counter) >= Number(issue.issueId.slice(3)));
   }
@@ -68,10 +73,11 @@ function checkLinks(rows) {
     const issue = issues.get(String(review.issue));
     requireLink(project && issue && same(issue.project, review.project) &&
       account(review.requester) && account(review.reviewer) && !same(review.requester, review.reviewer));
-    requireLink(Number(review.requestedVersion) <= Number(issue.__v));
+    const content = Number(issue.contentVersion ?? issue.__v);
+    requireLink(Number(review.requestedVersion) <= content);
     if (review.status === 'approved' || review.status === 'changes') {
       requireLink(Number(review.requestedVersion) <= Number(review.reviewedVersion) &&
-        Number(review.reviewedVersion) <= Number(issue.__v));
+        Number(review.reviewedVersion) <= content);
     }
     if (review.status === 'open') {
       requireLink(member(project, review.requester) && member(project, review.reviewer));

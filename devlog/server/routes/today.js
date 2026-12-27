@@ -5,6 +5,7 @@ const Activity = require('../models/Activity');
 const Issue = require('../models/Issue');
 const Review = require('../models/Review');
 const { projectFor, id, fail } = require('../services/access');
+const { continuation, token } = require('../services/continuation');
 
 const pageSize = 20;
 const order = { revision: 1, sequence: 1 };
@@ -24,14 +25,87 @@ const source = [
   { $unwind: { path: '$issue', preserveNullAndEmptyArrays: true } },
 ];
 
+// Reviews sort before assignments. Start with the two indexed, viewer-scoped
+// sets and remove duplicates on MongoDB, without shipping every ID to Node.
+async function waitingPage(user, revisions, cursor, session) {
+  const projects = Object.keys(revisions).sort().map((id) => new mongoose.Types.ObjectId(id));
+  const scope = projects.map((p) => [p, revisions[p]]);
+  const window = continuation(['waiting', user, scope], cursor);
+  if (!projects.length) return { waiting: [] };
+  const reviewMatch = { reviewer: user, status: 'open' };
+  const fields = { ...summary, assignee: 1, updatedAt: 1 };
+  const count = [{ $count: 'value' }];
+  function sorted(rank) {
+    return [
+      { $lookup: {
+        from: 'activities', localField: 'issue._id', foreignField: 'issue', as: 'latest',
+        let: { project: '$issue.project' },
+        pipeline: [
+          { $match: { $expr: { $eq: ['$project', '$$project'] } } },
+          { $sort: { revision: -1, sequence: -1 } }, { $limit: 1 },
+        ],
+      } },
+      { $set: { latest: { $first: '$latest' } } },
+      { $project: {
+        rank: { $literal: rank }, at: { $ifNull: ['$latest.at', '$issue.updatedAt', new Date(0)] },
+        key: '$issue.issueId', item: { issue: '$issue', latest: '$latest', review: '$review' },
+      } },
+      ...window.stages,
+    ];
+  }
+  const [reviews] = await Review.aggregate([
+    { $match: { ...reviewMatch, project: { $in: projects } } },
+    { $facet: {
+      count,
+      ...(window.after?.rank === 1 ? {} : { rows: [
+        { $set: { review: '$$ROOT' } },
+        { $lookup: {
+          from: 'issues', localField: 'issue', foreignField: '_id', as: 'issue',
+          let: { project: '$project' },
+          pipeline: [
+            { $match: { $expr: { $eq: ['$project', '$$project'] } } },
+            { $project: fields },
+          ],
+        } },
+        { $unwind: '$issue' },
+        ...sorted(0),
+      ] }),
+    } },
+  ]).session(session);
+  const reviewTotal = reviews.count[0]?.value || 0;
+  const first = reviews.rows || [];
+  const [assigned] = await Issue.aggregate([
+    { $match: { project: { $in: projects }, assignee: user, status: { $ne: 'done' } } },
+    { $project: fields },
+    ...(reviewTotal ? [
+      { $lookup: {
+        from: 'reviews', localField: '_id', foreignField: 'issue', as: 'pending',
+        pipeline: [{ $match: reviewMatch }, { $project: { _id: 1 } }],
+      } },
+      { $match: { 'pending.0': { $exists: false } } },
+      { $unset: 'pending' },
+    ] : []),
+    { $facet: {
+      count,
+      ...(first.length > window.size ? {} : { rows: [{ $project: { issue: '$$ROOT' } }, ...sorted(1)] }),
+    } },
+  ]).session(session);
+  const { items, next } = window.page(first.concat(assigned.rows || []));
+  const waiting = items.map(({ issue: { assignee, ...issue }, ...item }) => ({
+    ...item, issue, assigned: issue.status !== 'done' && user.equals(assignee),
+  }));
+  return { waiting, waitingNext: next, waitingTotal: reviewTotal + (assigned.count[0]?.value || 0) };
+}
+
 async function today(req, res) {
-  z.strictObject({}).parse(req.query);
+  const { cursor } = z.strictObject({ cursor: token }).parse(req.query);
   const user = req.user._id;
   const result = await snapshot(async (session) => {
     // Each project's oldest unread page is bounded independently. One busy
     // team cannot push another team's requests off the page.
     const pages = await Project.aggregate([
       { $match: { members: user } },
+      ...(cursor ? [] : [
       { $sort: { updatedAt: -1, _id: 1 } },
       { $lookup: {
         from: 'activities', localField: '_id', foreignField: 'project', as: 'events',
@@ -47,44 +121,16 @@ async function today(req, res) {
           { $sort: order }, { $limit: pageSize + 1 }, ...source,
         ],
       } },
+      ]),
       { $project: { revision: 1, historyStartedAt: 1, events: 1 } },
     ]).session(session);
-    const projects = pages.map((p) => p._id);
-    const reviews = await Review.find({ project: { $in: projects }, reviewer: user, status: 'open' })
-      .session(session).lean();
-    const byIssue = new Map(reviews.map((r) => [String(r.issue), r]));
-    const issues = await Issue.aggregate([
-      { $match: {
-        project: { $in: projects },
-        $or: [
-          { assignee: user, status: { $ne: 'done' } },
-          { _id: { $in: reviews.map((r) => r.issue) } },
-        ],
-      } },
-      { $project: { ...summary, assignee: 1, updatedAt: 1 } },
-      { $lookup: {
-        from: 'activities', localField: '_id', foreignField: 'issue', as: 'latest',
-        let: { project: '$project' },
-        pipeline: [
-          { $match: { $expr: { $eq: ['$project', '$$project'] } } },
-          { $sort: { revision: -1, sequence: -1 } }, { $limit: 1 },
-        ],
-      } },
-    ]).session(session);
-    const waiting = issues.map(({ latest, assignee, ...issue }) => ({
-      issue,
-      assigned: issue.status !== 'done' && user.equals(assignee),
-      review: byIssue.get(String(issue._id)),
-      latest: latest[0],
-    })).sort((a, b) =>
-      Number(!!b.review) - Number(!!a.review) ||
-      (b.latest?.at ?? b.issue.updatedAt) - (a.latest?.at ?? a.issue.updatedAt) ||
-      a.issue.issueId.localeCompare(b.issue.issueId)
-    );
+    const revisions = Object.fromEntries(pages.map((p) => [p._id, p.revision]));
+    const waiting = await waitingPage(user, revisions, cursor, session);
+    if (cursor) return { revisions, ...waiting };
     const updates = pages.filter((page) => page.events.length).map(({ _id, historyStartedAt, events }) => ({
       project: _id, historyStartedAt, events: events.slice(0, pageSize), more: events.length > pageSize,
     }));
-    return { revisions: Object.fromEntries(pages.map((p) => [p._id, p.revision])), waiting, updates };
+    return { revisions, ...waiting, updates };
   });
   res.json(result);
 }

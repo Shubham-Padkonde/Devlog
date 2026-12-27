@@ -132,3 +132,9 @@ Switching databases does not import data. A running disposable instance loses it
 ### Disposable previews
 
 Use `DEVLOG_TEMPORARY=1` only in a separate service without database or signing secrets. This mode starts a loopback-only MongoDB replica set and generates a new signing key at startup. Login and registration warn that the data is temporary. Use fictional details only. The records disappear on sleep, restart or redeploy.
+
+### Review content versions and paging
+
+Release the API and UI together. Existing issue links and acknowledgement positions still work. No offline migration is needed. Before the first write, an issue without a content counter uses its existing write token as the baseline. Clients must continue sending the current write token for every conditional save or review. The separate counter controls only what a review applies to. A 409 on a continuation requires a fresh first page. Replaying the last page from a different snapshot can skip or repeat work.
+
+Capture and verify a pre-upgrade checkpoint. Preserve all writes and freeze changes before a rollback. Older servers do not maintain content counters and can leave them stale. After accepting new work, use a forward fix or a version-aware restore into a new database with reconciliation before switching traffic.

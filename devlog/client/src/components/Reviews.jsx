@@ -1,19 +1,22 @@
 import { useState } from 'react';
 import { useWorkspace } from '../hooks/data';
+import useContinuation from '../hooks/useContinuation';
 import { nameOf, when } from '../utils/handoff';
 import './reviews.css';
 
 export default function Reviews({ issue, busy, save }) {
   const { user, project } = useWorkspace();
   const [selected, select] = useState('');
-  const open = issue.reviews.filter((r) => r.status === 'open');
-  const closed = issue.reviews.filter((r) => r.status !== 'open');
-  const eligible = project.members.filter(
-    (m) => m._id !== user._id && !open.some((r) => r.reviewer === m._id)
-  );
+  const pages = useContinuation('/issues/' + issue._id, issue, 'reviews', 'reviewNext', 'reviewCursor');
+  const open = pages.items.filter((r) => r.status === 'open');
+  const closed = pages.items.filter((r) => r.status !== 'open');
+  const pending = new Set(issue.openReviewers ?? open.map((r) => r.reviewer));
+  const closedTotal = (issue.reviewTotal ?? pages.items.length) - pending.size;
+  const eligible = project.members.filter((m) => m._id !== user._id && !pending.has(m._id));
   const reviewer = eligible.find((m) => m._id === selected)?._id || '';
   const url = '/issues/' + issue._id + '/reviews';
   const expectedVersion = issue.__v;
+  const contentVersion = issue.contentVersion ?? issue.__v;
   const person = (id) => nameOf(project, id);
   function respond(round, action) {
     save('post', url + '/' + round._id, { action, expectedVersion });
@@ -33,12 +36,17 @@ export default function Reviews({ issue, busy, save }) {
         <small>
           {when(updatedAt)}
           {reviewedVersion != null &&
-            expectedVersion !== reviewedVersion &&
+            contentVersion !== reviewedVersion &&
             ' · Issue changed since this review'}
         </small>
       </div>
     );
   }
+  const more = pages.more && (
+    <button className="btn" disabled={busy || pages.loading} onClick={pages.load}>
+      {pages.loading ? 'Loading…' : pages.failed ? 'Retry loading reviews' : 'Load more reviews'}
+    </button>
+  );
   return (
     <section className="reviews" aria-label="DevLog reviews">
       <h2 className="issue-heading">DevLog reviews</h2>
@@ -51,13 +59,13 @@ export default function Reviews({ issue, busy, save }) {
           <small>
             {when(r.createdAt)} · Requested on version {r.requestedVersion + 1}
           </small>
-          {r.requestedVersion !== expectedVersion && (
-            <p>The issue changed. Check version {expectedVersion + 1} before responding.</p>
+          {r.requestedVersion !== contentVersion && (
+            <p>The issue changed. Check version {contentVersion + 1} before responding.</p>
           )}
           {r.reviewer === user._id && (
             <div className="review-actions">
               <button className="btn primary" disabled={busy} onClick={() => respond(r, 'approve')}>
-                Approve version {expectedVersion + 1}
+                Approve version {contentVersion + 1}
               </button>
               <button className="btn" disabled={busy} onClick={() => respond(r, 'changes')}>
                 Request changes
@@ -71,11 +79,18 @@ export default function Reviews({ issue, busy, save }) {
           )}
         </div>
       ))}
+      {pages.more && (
+        <small aria-live="polite">
+          Showing {pages.items.length} of {issue.reviewTotal} reviews · {pending.size} open
+        </small>
+      )}
+      {closed.length === 0 && more}
       {closed.length > 0 && result(closed[0])}
-      {closed.length > 1 && (
+      {closed.length > 0 && closedTotal > 1 && (
         <details>
-          <summary>Earlier reviews ({closed.length - 1})</summary>
+          <summary>Earlier reviews ({closedTotal - 1})</summary>
           {closed.slice(1).map(result)}
+          {more}
         </details>
       )}
       {eligible.length > 0 ? (

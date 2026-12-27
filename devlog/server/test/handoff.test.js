@@ -346,3 +346,75 @@ test('restored accounts retain read positions, source links and review rounds ac
   const approvals = await Activity.find({ project: initial.project, kind: 'review.approved' });
   assert.deepEqual(new Set(approvals.map((e) => String(e.review))), new Set([initial.reviews[0]._id, next._id]));
 });
+
+test('moving a reviewed issue changes the write token, never its reviewed content', async () => {
+  const initial = (await ask().expect(201)).body;
+  const round = initial.reviews[0];
+  const other = (await post(priya, 'issues', { projectId: initial.project, title: 'Neighbor' }).expect(201)).body;
+  const moved = (await post(priya, issue + '/move', {
+    status: 'backlog', toIndex: 1, expectedRevision: other.projectRevision,
+  }).expect(200)).body;
+  assert.ok(moved.__v > initial.__v);
+  await respond(alex, round._id, 'approve', initial.__v).expect(409);
+  const approved = (await respond(alex, round._id, 'approve', moved.__v).expect(200)).body;
+  assert.equal(approved.reviews[0].reviewedVersion, round.requestedVersion);
+  assert.equal(approved.contentVersion, round.requestedVersion);
+
+  // Deleting the preceding card can renumber the reviewed card a second time.
+  const neighbor = 'issues/' + other._id;
+  await request(priya, 'delete', neighbor, { expectedVersion: (await get(priya, neighbor)).__v }).expect(204);
+  const current = await get(priya, issue);
+  assert.equal(current.contentVersion, approved.contentVersion);
+  const next = (await post(priya, issue + '/reviews', {
+    reviewer: alex._id, expectedVersion: current.__v,
+  }).expect(201)).body;
+  assert.equal(next.reviews.find((r) => r.status === 'open').requestedVersion, approved.contentVersion);
+  const done = (await post(priya, issue + '/move', {
+    status: 'done', expectedRevision: next.projectRevision,
+  }).expect(200)).body;
+  assert.equal(done.contentVersion, current.contentVersion + 1);
+  const note = (await post(priya, issue + '/comments', { text: 'Validated' }).expect(200)).body;
+  assert.equal(note.contentVersion, done.contentVersion + 1);
+  const assigned = (await request(priya, 'put', issue, { expectedVersion: note.__v, assignee: alex._id }).expect(200)).body;
+  assert.equal(assigned.contentVersion, note.contentVersion + 1);
+  await request(priya, 'delete', project + '/members/' + alex._id).expect(200);
+  assert.equal((await get(priya, issue)).contentVersion, assigned.contentVersion + 1);
+});
+
+test('pre-upgrade review rounds retain their version through a no-op save and a later edit', async () => {
+  const first = (await post(priya, issue + '/comments', { text: 'Initial change' }).expect(200)).body;
+  const requested = (await post(priya, issue + '/reviews', {
+    reviewer: alex._id, expectedVersion: first.__v,
+  }).expect(201)).body;
+  const approved = (await respond(alex, requested.reviews[0]._id, 'approve', first.__v).expect(200)).body;
+  // Model an existing nonzero version which predates separate content version tracking.
+  await mongoose.connection.db.collection('issues').updateOne(
+    { _id: new mongoose.Types.ObjectId(first._id) }, { $unset: { contentVersion: '' } }
+  );
+  const saved = (await request(priya, 'put', issue, {
+    expectedVersion: first.__v, title: first.title,
+  }).expect(200)).body;
+  assert.equal(saved.contentVersion, approved.reviews[0].reviewedVersion);
+  const updated = (await request(priya, 'put', issue, {
+    expectedVersion: saved.__v, title: 'Actual change',
+  }).expect(200)).body;
+  assert.equal(updated.contentVersion, first.__v + 1);
+  assert.deepEqual(updated.reviews, approved.reviews);
+});
+
+test('an unrelated card moved ahead of an approval never invalidates that approval', async () => {
+  const initial = (await ask().expect(201)).body;
+  const approved = (await respond(alex, initial.reviews[0]._id, 'approve').expect(200)).body;
+  const neighbor = (await post(priya, 'issues', { projectId: initial.project, title: 'Another card' }).expect(201)).body;
+  await post(priya, 'issues/' + neighbor._id + '/move', {
+    status: 'backlog', toIndex: 0, expectedRevision: neighbor.projectRevision,
+  }).expect(200);
+  const current = await get(priya, issue);
+  assert.equal(current.contentVersion, approved.reviews[0].reviewedVersion);
+  assert.deepEqual(current.reviews, approved.reviews);
+  const edited = (await request(priya, 'put', issue, {
+    expectedVersion: current.__v, title: 'Changed after approval',
+  }).expect(200)).body;
+  assert.equal(edited.contentVersion, approved.contentVersion + 1);
+  await request(priya, 'put', issue, { expectedVersion: current.__v, title: 'Stale tab' }).expect(409);
+});

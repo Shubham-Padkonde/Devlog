@@ -109,8 +109,8 @@ router.delete('/:id/members/:userId', (req, res) =>
     await Review.updateMany(open, { $set: { status: 'cancelled' } }, { session });
     await Issue.updateMany(
       { project: p._id, assignee: member },
-      { $set: { assignee: null }, $inc: { __v: 1 } },
-      { session }
+      [{ $set: { assignee: null, ...Issue.versionFields(true) } }],
+      { session, updatePipeline: true }
     );
     return {
       removed: member,

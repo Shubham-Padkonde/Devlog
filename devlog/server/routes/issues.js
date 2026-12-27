@@ -3,6 +3,7 @@ const { z } = require('zod');
 const Issue = require('../models/Issue');
 const Review = require('../models/Review');
 const list = require('../services/issueList');
+const { continuation, token } = require('../services/continuation');
 const mongoose = require('mongoose');
 const { id, text, fail, projectFor, issueFor } = require('../services/access');
 const { nextNumber } = require('../services/db');
@@ -22,23 +23,56 @@ const fields = {
 router.get('/mine', (req, res) => list(req, res, true));
 router.get('/', (req, res) => list(req, res, false));
 
-async function detail(user, resource) {
+async function reviewPage(user, project, issue, cursor, session) {
+  const window = continuation(['issue-reviews', user._id, project._id, project.revision, issue._id],
+    cursor, { newestId: true });
+  const [result] = await Review.aggregate([
+    { $match: { project: project._id, issue: issue._id } },
+    { $facet: {
+      count: [{ $count: 'value' }],
+      // Only identifiers are needed to exclude already requested members,
+      // including open requests beyond the first page. At most one per member.
+      open: [{ $match: { status: 'open' } }, { $project: { _id: 0, reviewer: 1 } }],
+      rows: [
+        { $project: {
+          item: '$$ROOT', key: '$_id', at: '$createdAt',
+          rank: { $switch: { branches: [
+            { case: { $ne: ['$status', 'open'] }, then: 3 },
+            { case: { $eq: ['$reviewer', user._id] }, then: 0 },
+            { case: { $eq: ['$requester', user._id] }, then: 1 },
+          ], default: 2 } },
+        } },
+        ...window.stages,
+      ],
+    } },
+  ]).session(session);
+  const { items, next } = window.page(result.rows);
+  return {
+    reviews: items, reviewNext: next, reviewTotal: result.count[0]?.value || 0,
+    openReviewers: result.open.map((r) => r.reviewer),
+  };
+}
+
+async function detail(user, resource, cursor) {
   return mongoose.connection.transaction(
     async (session) => {
       const { issue, project } = await issueFor(user, resource, false, session);
+      const page = await reviewPage(user, project, issue, cursor, session);
+      if (cursor) return { project: project._id, projectRevision: project.revision, ...page };
       await issue.populate({
         path: 'assignee reporter comments.user',
         select: 'name avatar',
         ordered: true,
       });
-      const reviews = await Review.find({ project: project._id, issue: issue._id })
-        .sort({ createdAt: -1, _id: -1 }).lean().session(session);
-      return { ...issue.toObject(), projectRevision: project.revision, reviews };
+      return { ...issue.toObject(), projectRevision: project.revision, ...page };
     },
     { readConcern: { level: 'snapshot' } }
   );
 }
-router.get('/:id', async (req, res) => res.json(await detail(req.user, req.params.id)));
+router.get('/:id', async (req, res) => {
+  const { reviewCursor } = z.strictObject({ reviewCursor: token }).parse(req.query);
+  res.json(await detail(req.user, req.params.id, reviewCursor));
+});
 
 function verifyAssignee(project, input) {
   if (input.assignee && !project.members.includes(input.assignee)) fail(400, 'Select a project member.');
@@ -68,7 +102,7 @@ router.post('/', async (req, res) => {
     const issueId = await nextNumber(session);
     const order = await append(projectId, input.status, session);
     const [issue] = await Issue.create(
-      [{ ...input, issueId, order, project: projectId, reporter: req.user._id }],
+      [{ ...input, issueId, order, contentVersion: 0, project: projectId, reporter: req.user._id }],
       { session }
     );
     const events = [{
@@ -107,10 +141,7 @@ async function reorder(project, column, issue, index, session) {
       changes.push({
         updateOne: {
           filter: { _id: card._id },
-          update: {
-            $set: { status: column, order },
-            $inc: { __v: 1 },
-          },
+          update: [{ $set: { status: column, order, ...Issue.versionFields(card.status !== column) } }],
         },
       });
     }
@@ -141,6 +172,7 @@ router.put('/:id', (req, res) =>
     issue.set(input);
     const changed = issue.isModified();
     const assigned = issue.isModified('assignee');
+    issue.contentVersion = Issue.contentVersionOf(issue) + (changed ? 1 : 0);
     issue.increment();
     await issue.save({ session });
     if (assigned) return { kind: 'issue.assigned', subject: issue.assignee };
@@ -165,12 +197,13 @@ router.post('/:id/comments', (req, res) =>
   modify(req, res, async (issue, project, session) => {
     const input = z.strictObject({ text: text.min(1) }).parse(req.body);
     issue.comments.push({ user: req.user._id, text: input.text });
+    issue.contentVersion = Issue.contentVersionOf(issue) + 1;
     await issue.save({ session });
     return { kind: 'issue.commented', comment: issue.comments.at(-1)._id };
   })
 );
-// Review rounds do not modify the issue version. A decision refers to the
-// exact issue version in the drawer, even if the original request was older.
+// Check the actual write token from the drawer, even for an order-only edit.
+// The recorded decision refers to the content version shown to the reviewer.
 function checkVersion(issue, expected) {
   if (expected !== issue.__v) fail(409, 'Issue changed. Check the latest version before reviewing.');
 }
@@ -183,7 +216,7 @@ router.post('/:id/reviews', (req, res) =>
       fail(400, 'Choose another current project member.');
     const [review] = await Review.create([{
       project: project._id, issue: issue._id, requester: req.user._id, reviewer,
-      requestedVersion: expectedVersion,
+      requestedVersion: Issue.contentVersionOf(issue),
     }], { session });
     return { kind: 'review.requested', subject: reviewer, review: review._id };
   })
@@ -203,7 +236,7 @@ router.post('/:id/reviews/:reviewId', (req, res) =>
     if (review.status !== 'open') fail(409, 'This review is already closed.');
     checkVersion(issue, expectedVersion);
     review.status = cancel ? 'cancelled' : action === 'changes' ? 'changes' : 'approved';
-    if (!cancel) review.reviewedVersion = expectedVersion;
+    if (!cancel) review.reviewedVersion = Issue.contentVersionOf(issue);
     await review.save({ session });
     return {
       kind: 'review.' + review.status,

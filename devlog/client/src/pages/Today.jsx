@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, CheckCheck, ClipboardPenLine, Eye, UserRound } from 'lucide-react';
 import { useWorkspace } from '../hooks/data';
+import useContinuation from '../hooks/useContinuation';
 import { api, cache, get, message } from '../utils/api';
 import { pathFor } from '../utils/config';
 import { describe, issueLink, nameOf, when } from '../utils/handoff';
@@ -122,6 +123,7 @@ export default function Today() {
     refetchOnMount: 'always',
     gcTime: 0,
   });
+  const queue = useContinuation('/today', today.data, 'waiting', 'waitingNext', 'cursor');
   // Keep only layout information in the signed-in shell. A removed project
   // must never leave issue names or stale links behind for a later visit.
   function rememberPosition(e) {
@@ -142,7 +144,10 @@ export default function Today() {
   if (today.isPending) return <Skeleton />;
   if (!today.data) return <Failure retry={today.refetch} />;
   const byId = new Map(projects.map((p) => [p._id, p]));
-  const waiting = today.data.waiting.filter((item) => byId.has(item.issue.project));
+  const waiting = queue.items.filter((item) => byId.has(item.issue.project));
+  const total = Object.keys(today.data.revisions).every((id) => byId.has(id))
+    ? today.data.waitingTotal ?? waiting.length
+    : waiting.length;
   const updates = today.data.updates.filter((page) => byId.has(page.project));
   function toggleHome() {
     if (home) localStorage.removeItem(pref);
@@ -173,7 +178,7 @@ export default function Today() {
       )}
       <section aria-label="Waiting on you">
         <h2>
-          Waiting on you <span className="count">{waiting.length}</span>
+          Waiting on you <span className="count">{total}</span>
         </h2>
         {waiting.length ? (
           <div className="waiting-list">
@@ -183,6 +188,14 @@ export default function Today() {
           </div>
         ) : (
           <p>No open reviews or unfinished assignments.</p>
+        )}
+        {queue.more && (
+          <div className="waiting-pages">
+            <small aria-live="polite">Showing {waiting.length} of {total}</small>
+            <button className="btn" onClick={queue.load} disabled={queue.loading || today.isFetching}>
+              {queue.loading ? 'Loading…' : queue.failed ? 'Retry loading issues' : 'Load more waiting issues'}
+            </button>
+          </div>
         )}
       </section>
       <section aria-label="Since you left">

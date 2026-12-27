@@ -28,11 +28,25 @@ const issueSchema = new mongoose.Schema(
     reporter: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     comments: [commentSchema],
     order: { type: Number, default: 0 },
+    // No schema default. Existing issues and reviews used __v before this field existed.
+    contentVersion: { type: Number, min: 0 },
     label: { type: String, default: '' },
     due: { type: String, default: '' },
   },
   { timestamps: true }
 );
+
+// __v guards every write. Reviews follow only visible changes to the issue.
+issueSchema.statics.contentVersionOf = (issue) => issue.contentVersion ?? issue.__v;
+
+// Use both expressions in one $set so legacy rows start from the pre-write __v.
+issueSchema.statics.versionFields = (contentChanged) => {
+  const current = { $ifNull: ['$contentVersion', '$__v'] };
+  return {
+    __v: { $add: ['$__v', 1] },
+    contentVersion: contentChanged ? { $add: [current, 1] } : current,
+  };
+};
 
 issueSchema.index({ project: 1, status: 1, order: 1 });
 issueSchema.index({ project: 1, _id: -1 });

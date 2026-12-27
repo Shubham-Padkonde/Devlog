@@ -203,3 +203,25 @@ test('snapshot warns at 80% and refuses to replace a recoverable checkpoint abov
   assert.equal((await store.findOne({ _id: 'latest' })).archive, before.archive);
   assert.equal((await restore(null, before.archive, secret, { dryRun: true })).issues, 1200);
 });
+
+test('snapshot validation compares reviews against the content version, including legacy issues', async () => {
+  const { names, format } = require('../services/recovery');
+  const secret = randomBytes(32).toString('hex');
+  const [owner, reviewer, project, issue] = Array.from({ length: 4 }, () => new ObjectId());
+  function dryRun(extra, requestedVersion, reviewedVersion) {
+    const records = Object.fromEntries(names.map((name) => [name, []]));
+    records.users = [owner, reviewer].map((_id) => BSON.serialize({ _id }));
+    records.projects.push(BSON.serialize({ _id: project, createdBy: owner, members: [owner, reviewer] }));
+    records.issues.push(BSON.serialize({ _id: issue, reporter: owner, project, __v: 3, ...extra }));
+    records.reviews.push(BSON.serialize({
+      project, issue, requester: owner, reviewer, status: 'approved', requestedVersion, reviewedVersion,
+    }));
+    const counts = Object.fromEntries(names.map((name) => [name, records[name].length]));
+    const archive = fixture({ format, records, counts, source: 'sample', createdAt: new Date() }, secret);
+    return restore(null, archive, secret, { dryRun: true });
+  }
+  assert.equal((await dryRun({}, 1, 3)).reviews, 1);
+  assert.equal((await dryRun({ contentVersion: 1 }, 0, 1)).reviews, 1);
+  await assert.rejects(dryRun({ contentVersion: 1 }, 1, 2), /relationships/);
+  await assert.rejects(dryRun({ contentVersion: 4 }, 0, 1), /relationships/);
+});
