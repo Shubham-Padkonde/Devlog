@@ -108,8 +108,7 @@ label.share-choice {
   grid-column: 1 / -1;
 }
 @media (max-width: 980px) {
-  .command-trigger span,
-  .command-trigger kbd {
+  .command-trigger span {
     display: none;
   }
 }

@@ -310,6 +310,7 @@ export default function Shell({ user, toggle, dark }) {
           {Object.entries({
             'Create issue': 'C',
             'Focus search': '/',
+            'Search and commands': 'Ctrl / ⌘ + K',
             'Toggle sidebar': '[',
             'Show shortcuts': '?',
             'Pick up or drop a card': 'Space',

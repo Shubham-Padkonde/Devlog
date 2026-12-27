@@ -108,8 +108,14 @@ export default function CommandSearch() {
   }, []);
   return (
     <>
-      <button className="btn command-trigger" aria-label="Search and commands" onClick={() => show(visits.current)}>
-        <Search size={15} /><span>Search</span><kbd>Ctrl K</kbd>
+      <button
+        className="btn command-trigger"
+        aria-label="Search and commands"
+        aria-keyshortcuts="Control+k Meta+k"
+        title="Search and commands (Ctrl or ⌘ + K)"
+        onClick={() => show(visits.current)}
+      >
+        <Search size={15} /><span>Search</span>
       </button>
       {recent && <Palette close={() => show(null)} recent={recent} />}
     </>

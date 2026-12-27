@@ -1818,3 +1818,13 @@ select {
 .card-tags strong, .wip { color: var(--active); }
 .wip { display:block; margin: 0 0 10px; }
 .lane-more { width: 100%; font-size: 13px; white-space: normal; }
+
+/* Respond to the space beside the sidebar, including text and page zoom. */
+.workspace { container-type: inline-size; }
+@container (max-width: 705px) {
+  .page .toolbar { flex-wrap: wrap; }
+  .page .controls { max-width: 100%; }
+  .page .controls .search { min-width: 0; flex: 1 1 auto; }
+  .page .row .card-tags { display: none; }
+  .topbar .command-trigger span { display: none; }
+}
