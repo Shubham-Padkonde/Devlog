@@ -38,6 +38,40 @@ Run with Node 24 and server dependencies installed using `npm --prefix devlog/se
 
 The primary Render service follows `master` automatically with `devlog/server` as root, `npm install` as build and `npm start` as start command. PR previews are disabled. Keep changes on the development branch until release authorization. The test and documentation change can be reverted without touching the database.
 
-## Next checkpoint
+## Milestone 1 · Trustworthy handoff · 27 December 2026
 
-Product milestone acceptance criteria have not been transcribed yet. No product milestone is marked complete. Continue here with each milestone's commit, scope, tests, screenshots where applicable, migration and rollback steps, measurements and limitations.
+Branch `development/trustworthy-handoff` starts at draft [PR #11](https://github.com/Shubham-Padkonde/Devlog/pull/11) head `d78446b`. At inspection, master was still `7afdaf2` and #11 was the only open PR. It supplied the baseline test and this log. The first milestone is implemented and verified locally on the development branch. No production migration, deployment, merge or pilot has taken place.
+
+| Increment | Implementation and evidence |
+| --- | --- |
+| [Draft protection](https://github.com/Shubham-Padkonde/Devlog/commit/a3ebf053f292f2a4c5db3d35e50a36d58af4a003) | Reproduced late typing, navigation and stale callbacks. Synchronous locks plus retry receipts protect project create/edit, issue create and comments. [Seven browser regressions](../devlog/server/e2e/drafts.spec.js) |
+| [Recovery](https://github.com/Shubham-Padkonde/Devlog/commit/ae317d1821adc35216a66cd1647513236e00ce1a) | Two new collections, legacy reads, relationship and index checks, size warning and dry run. Follow-up checks protect the last good checkpoint against inconsistent source data. [Migration and rollback](operations.md#review-and-activity-storage) |
+| [History and review API](https://github.com/Shubham-Padkonde/Devlog/commit/d50b6efbce7192c9a2f3c0402d1b433cf8ff52d0) | Atomic events, review rounds, oldest unread page, independent read positions and project handoffs. Later hardening rejects acknowledgements beyond a displayed page. [HTTP tests including restore](../devlog/server/test/handoff.test.js) |
+| [Tested application](https://github.com/Shubham-Padkonde/Devlog/commit/7d680a6d64a55b3af86bd269b65fc8712a7688a0) | Today is optional. Review rounds live in the issue drawer. The handoff editor checks the source before copying. [Walkthrough, four screenshots and pilot script](handoff.md) |
+
+### Local verification
+
+Ran the original branch baseline first. The 28 default server cases, one separate worker case and 12 Playwright cases passed. After the changes the following checks passed with fictional data. Use Node 24 and start at `devlog/` after `npm run install:all`. Supply a disposable Redis instance to the server suite and a fresh database for the worker.
+
+| Check | Result |
+| --- | --- |
+| `npm --prefix client run lint`, `npm run build`, CI demo string scan, `bash ops/test-release.sh` | Passed, including mocked rollout and rollback |
+| `npm test` with TEST_REDIS_URL | 40 passed, one queued restore deferred to the separate run. Covers multi-server Redis, disconnection, persistence, ticket privacy, review races, stale writes, idempotency and clean database recovery. |
+| `TEST_BACKUP=1 node --test test/backup.test.js` from server with separate TEST_REDIS_URL and MongoDB Database Tools | 1 passed. A 9,305,641-byte compressed archive restored 2,048 issues, indexes and review data. Authenticated reads, paging and the next issue number worked. Writes were paused. |
+| `npm --prefix server run e2e` | 23 passed. The same approval reached Priya once without reloading. A concurrent comment stayed unread, two Alex tabs converged, outsiders saw no counts, and removal cleared Today, including after reconnect. |
+| Browser inspection | 360, 768 and 1440 CSS px, keyboard return, reduced motion, light and dark, clipboard and Kolkata/California daylight-saving fixtures. Local axe-core 4.14.1 found no violations on four settled views. The handoff dialog fit at 200% CSS zoom in a 720 px RTL smoke check. Full accessibility and localization testing remain open. |
+
+Local Debian 13 x86-64 sandbox, AMD EPYC 9V74, nine visible CPUs, Node 24.24.0, MongoDB 8.0.12 single-node replica sets, Redis 7.4.12, Database Tools 100.12.2, headless Chromium 158. The sandbox lacked CPU topology and Unix socket support, so a local MongoDB launcher supplied the CPU count and used loopback TCP. Chromium was supplied through CHROMIUM_PATH. No launcher or dependency changes are required in the application.
+
+| Endpoint and data | p50 | p95 |
+| --- | ---: | ---: |
+| Today, six issues, seven unread events, one review | 19.8 ms | 35.3 ms |
+| Handoff, same project, three completions | 18.1 ms | 118.0 ms |
+| Manual first page of 1,024 issues | 33.1 ms | 59.3 ms |
+| Newest first, 128 matches among 1,024 issues | 37.0 ms | 230.1 ms |
+
+Each row uses 30 serial authenticated loopback HTTP reads after a warm-up, nearest-rank percentiles, concurrent test files and no external network. First Today and handoff reads took 31.9 and 20.8 ms on an already running service. Production cold starts, hosted infrastructure, live backup destinations and the ten-user 10,000-issue milestone remain unverified. The waiting list and per-issue review history are currently unpaged. Recovery receipts require retention by the recovery operator.
+
+### Next acceptance test
+
+Use the [five-team script](handoff.md#five-team-pilot-script) with the owner's consenting pilot teams. Check whether a returning developer identifies the correct unresolved request within one minute and can prepare a verified handoff within 90 seconds. Record help and errors before prioritizing customization. No one was invited. Dependency claims, Viewer permissions, pending invitations, CSV migration, sprint reporting and GitHub integration remain future work. The first implementation check for milestone 2 is a new user creating a title-only issue in an empty project and removing an isolated sample project without affecting it.
