@@ -16,6 +16,44 @@ const Issue = require('../models/Issue');
 const Project = require('../models/Project');
 const legacy = process.argv.includes('--legacy');
 const { seed, counts } = require('./board-fixture');
+// A deliberately skewed queue. All open reviews overlap assignments and
+// one issue has a long review history. Time three consecutive pages of each.
+async function measureToday(p, rows, member) {
+  const reviewer = new mongoose.Types.ObjectId(member.id);
+  const time = new Date();
+  const round = (issue, status) => ({
+    project: p._id, issue: issue._id, requester: p.createdBy, reviewer,
+    requestedVersion: 0, createdAt: time, updatedAt: time, status,
+  });
+  await Issue.updateMany({ project: p._id }, { $set: { assignee: reviewer } }, { timestamps: false });
+  await require('../models/Review').collection.insertMany([
+    ...rows.slice(0, 1000).map((issue) => round(issue, 'open')),
+    ...Array.from({ length: 9999 }, () => round(rows[0], 'cancelled')),
+  ]);
+  async function measure(path, key, total) {
+    const seen = new Set();
+    const samples = [];
+    let cursor;
+    for (let i = 0; i < 3; i++) {
+      const start = performance.now();
+      const arg = key === 'review' ? 'reviewCursor' : 'cursor';
+      const response = await member.api.get(path).query(cursor ? { [arg]: cursor } : {}).expect(200);
+      const ms = Math.round(performance.now() - start);
+      const items = response.body[key === 'review' ? 'reviews' : 'waiting'];
+      assert.equal(items.length, 20);
+      assert.equal(response.body[key + 'Total'], total);
+      for (const item of items) seen.add(item._id || item.issue._id);
+      assert.equal(seen.size, (i + 1) * 20);
+      cursor = response.body[key + 'Next'];
+      assert(cursor);
+      samples.push({ ms, bytes: Buffer.byteLength(response.text), distinct: seen.size });
+    }
+    console.log(JSON.stringify({ key, total, samples }));
+  }
+  await measure('/api/today', 'waiting', 9950);
+  await measure('/api/issues/' + rows[0]._id, 'review', 10000);
+}
+
 async function run() {
   const repl = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: '8.0.12' } });
   let app;
@@ -39,6 +77,10 @@ async function run() {
       createdBy: users[0].id,
     });
     const rows = await seed(p);
+    if (process.argv.includes('--today')) {
+      await measureToday(p, rows, users[1]);
+      return;
+    }
     const path = '/api/issues' + (legacy ? '' : '/board') + '?projectId=' + p.id;
     const result = { legacy, counts };
     const page = async (u) => {

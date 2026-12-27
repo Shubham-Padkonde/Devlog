@@ -69,50 +69,63 @@ async function waitingPage(user, revisions, cursor, session) {
       ...window.stages,
     ];
   }
+  const assignment = { project: { $in: projects }, assignee: user, ...unfinished };
+  const pastReviews = window.after?.rank === 1;
   const [reviews] = await Review.aggregate([
     { $match: { ...reviewMatch, project: { $in: projects } } },
+    ...(pastReviews ? [] : [
+      { $set: { review: '$$ROOT' } },
+      { $lookup: {
+        from: 'issues', localField: 'issue', foreignField: '_id', as: 'issue',
+        let: { project: '$project' },
+        pipeline: [
+          { $match: { $expr: { $eq: ['$project', '$$project'] } } },
+          { $project: fields },
+        ],
+      } },
+      { $unwind: '$issue' },
+    ]),
     { $facet: {
       count,
-      ...(window.after?.rank === 1 ? {} : { rows: [
-        { $set: { review: '$$ROOT' } },
-        { $lookup: {
-          from: 'issues', localField: 'issue', foreignField: '_id', as: 'issue',
-          let: { project: '$project' },
-          pipeline: [
-            { $match: { $expr: { $eq: ['$project', '$$project'] } } },
-            { $project: fields },
-          ],
-        } },
-        { $unwind: '$issue' },
-        ...sorted(0),
-      ] }),
+      ...(pastReviews ? {} : {
+        // Each reviewer can have only one open round per issue. Count the
+        // overlap on the already joined issues, before applying the cursor.
+        overlap: [{ $replaceWith: '$issue' }, { $match: assignment }, ...count],
+        rows: sorted(0),
+      }),
     } },
   ]).session(session);
   const reviewTotal = reviews.count[0]?.value || 0;
   const first = reviews.rows || [];
-  const [assigned] = await Issue.aggregate([
-    { $match: { project: { $in: projects }, assignee: user, ...unfinished } },
-    { $project: fields },
-    ...(reviewTotal ? [
-      { $lookup: {
-        from: 'reviews', localField: '_id', foreignField: 'issue', as: 'pending',
-        pipeline: [{ $match: reviewMatch }, { $project: { _id: 1 } }],
-      } },
-      { $match: { 'pending.0': { $exists: false } } },
-      { $unset: 'pending' },
-    ] : []),
-    { $facet: {
-      count,
-      ...(first.length > window.size ? {} : { rows: [{ $project: { issue: '$$ROOT' } }, ...sorted(1)] }),
-    } },
-  ]).session(session);
-  const { items, next } = window.page(first.concat(assigned.rows || []));
+  let assigned;
+  if (first.length > window.size) {
+    // The next row is also a review. Counting assignments directly avoids
+    // looking up a review for every assigned issue just to compute the total.
+    const total = await Issue.countDocuments(assignment).session(session);
+    assigned = { total: total - (reviews.overlap[0]?.value || 0), rows: [] };
+  } else {
+    const [result] = await Issue.aggregate([
+      { $match: assignment },
+      { $project: fields },
+      ...(reviewTotal ? [
+        { $lookup: {
+          from: 'reviews', localField: '_id', foreignField: 'issue', as: 'pending',
+          pipeline: [{ $match: reviewMatch }, { $project: { _id: 1 } }],
+        } },
+        { $match: { 'pending.0': { $exists: false } } },
+        { $unset: 'pending' },
+      ] : []),
+      { $facet: { count, rows: [{ $project: { issue: '$$ROOT' } }, ...sorted(1)] } },
+    ]).session(session);
+    assigned = { total: result.count[0]?.value || 0, rows: result.rows };
+  }
+  const { items, next } = window.page(first.concat(assigned.rows));
   const blockers = await blockersFor(items.map((item) => item.issue), session);
   const waiting = items.map(({ issue: card, ...item }) => {
     const { assignee, blockedBy, ...issue } = card;
     return { ...item, issue, blockers: blockers(card), assigned: !complete(issue) && user.equals(assignee) };
   });
-  return { waiting, waitingNext: next, waitingTotal: reviewTotal + (assigned.count[0]?.value || 0) };
+  return { waiting, waitingNext: next, waitingTotal: reviewTotal + assigned.total };
 }
 
 async function today(req, res) {

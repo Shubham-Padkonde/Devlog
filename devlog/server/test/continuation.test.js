@@ -64,7 +64,9 @@ test('scoped pages handle tied ordering, overlapping assignments, open reviews a
   const second = await get(today, { cursor: first.waitingNext });
   const third = await get(today, { cursor: second.waitingNext });
   assert.equal(third.waitingNext, null);
-  assert.equal(first.waitingTotal, 45);
+  // Review-only, mixed, and assignment-only pages compute the same exact
+  // total, even with an open review on an already completed assignment.
+  assert.deepEqual([first, second, third].map((page) => page.waitingTotal), [45, 45, 45]);
   assert.deepEqual([first, second, third].map((page) => page.waiting.length), [20, 20, 5]);
   const waiting = [first, second, third].flatMap((page) => page.waiting);
   assert.deepEqual(waiting.map((row) => row.issue.issueId), issues.slice(0, 45).map((row) => row.issueId));

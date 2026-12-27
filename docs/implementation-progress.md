@@ -117,4 +117,6 @@ Used the same local Node 24, MongoDB, Redis, database tools and Chromium setup d
 
 These 109 passing tests are local evidence. Check the branch’s GitHub Actions run separately. Staging, production, live backup destinations and the future five-team pilot were outside this run. Known limits include in-app invites for existing accounts only, exact totals that still require counting matches, and the [measured text-filter slowdown](teamwork.md#performance-rehearsal).
 
+An additional [Today stress check](teamwork.md#today-under-unusually-concentrated-assignment) covered 9,950 waiting issues, 1,000 overlapping reviews and 10,000 rounds on one issue. Optimizing overlap counts reduced the first three waiting page times from 1,118–1,492 ms to 402–520 ms in a paired local run. The regression checks the same total on review-only, mixed and assignment-only pages. The raw restore invitation expiry command was also checked on a disposable replica set with pending and already-expired invitations.
+
 **Next acceptance test for Milestone 3.** With an owner and a fictional Jira CSV, preview a mapping and its validation errors, then cancel. Assert that the database contains zero new projects, issues, invitations or notifications. Repeat as a Member and Viewer and verify that neither can begin the import.

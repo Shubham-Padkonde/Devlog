@@ -64,6 +64,14 @@ The previous first response contained 60 Backlog cards. The new response contain
 
 The measured warm board, indexed search and ordinary move p95 values met the local targets. The broader substring filter was slower in this paired run. It now checks more fields, including secondary labels and original keys, and can scan the match set. The global exact DL lookup uses the unique index. Avoid relying on substring performance at larger scales without further profiling.
 
+### Today under unusually concentrated assignment
+
+A separate stress check assigned all 10,000 issues to one fictional member. That person had 9,950 unfinished assignments, including 1,000 open reviews. One issue had 10,000 review rounds. No activity events were seeded for this check. Both endpoints returned 20 entries per page, 60 distinct IDs over three pages, and correct totals throughout. Each waiting response was under 11 KB. Each review response was under 8 KB.
+
+A first test during other QA took 2.1 to 2.5 seconds per waiting page. In a separate paired run, the first three requests took 1,492, 1,118 and 1,232 ms before the count change and 520, 500 and 402 ms after it. Review history took 107, 77 and 95 ms in the latter run. These are three serial page observations per endpoint on loopback. They are too few to estimate tail latency.
+
+When pending reviews fill the page, the database now counts the overlap using the same issues it reads for those reviews. It subtracts that overlap from unfinished assignments. This avoids a separate review lookup per assignment. Once a page needs assignment rows, the server still checks for open requests before ranking and paging those rows. That later path and projects with extensive activity can cost more. The small mixed-page regression verifies equal totals across the transition.
+
 ### Reproduce
 
 With Node 24, client and server dependencies installed, Chromium available and the production client built, run from `devlog/server` in a disposable development checkout.
@@ -71,10 +79,11 @@ With Node 24, client and server dependencies installed, Chromium available and t
 ```sh
 node --test test/lanes.test.js
 node scripts/board-benchmark.js
+node scripts/board-benchmark.js --today
 BOARD_TIMINGS=1 npx playwright test e2e/large-board.spec.js
 ```
 
-Set `BOARD_EVIDENCE` to a local directory to capture new browser images. For the previous baseline, copy only the two benchmark scripts to the corresponding scripts directory in a separate checkout at `206f7b2` with dependencies installed. Run `node scripts/board-benchmark.js --legacy` there. Both scripts start with fictional data. No staging or production credentials are needed.
+Set `BOARD_EVIDENCE` to a local directory to capture new browser images. For the previous baseline, copy only the two benchmark scripts to the corresponding scripts directory in a separate checkout at `206f7b2` with dependencies installed. Run `node scripts/board-benchmark.js --legacy` there. To compare Today, run the current benchmark script with `--today` in this branch and a separate checkout of `4c9b737` with the same dependencies. Both scripts start with fictional data. No staging or production credentials are needed.
 
 ## Design tradeoffs and remaining limits
 
