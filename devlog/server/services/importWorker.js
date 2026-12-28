@@ -121,9 +121,9 @@ async function runBatch(jobId) {
     // Updating the same job in each transaction serializes concurrent workers,
     // pause/cancel requests and final publication across web replicas.
     const job = await Job.findById(jobId).session(session);
-    if (!job || !pending.includes(job.state)) return;
+    if (!job || !pending.includes(job.state)) return false;
     if (job.expiresAt <= new Date()) return discard(job, session);
-    if (!runnable.includes(job.state)) return;
+    if (!runnable.includes(job.state)) return false;
     const user = await User.findById(job.owner).session(session);
     if (!user || user.sessionVersion !== job.sessionVersion || !await canImport(job.owner, session)) {
       job.set({ state: 'paused', message: 'Access changed. Sign in and review before resuming.' });
@@ -143,16 +143,21 @@ function worker(server, io, enabled) {
       { state: { $in: pending }, expiresAt: { $lte: new Date() } },
     ] }).sort({ updatedAt: 1 }).select('_id state processed updatedAt').lean();
     if (!job) return false;
+    let result;
     try {
-      const result = await runBatch(job._id);
-      if (result?.project) {
-        io.to('user:' + result.owner).emit('changed', { project: result.project, revision: 1 });
-      }
-      server.emit('importCommitted');
+      result = await runBatch(job._id);
+      if (result === false) return true; // Another worker or the owner already handled it.
     } catch {
-      await Job.updateOne({
+      // The batch rolled back. Only a successful, separately fenced failure
+      // update needs a checkpoint, never the rejected transaction itself.
+      const changed = await Job.updateOne({
         _id: job._id, state: { $in: runnable }, processed: job.processed, updatedAt: job.updatedAt,
       }, { $set: { state: 'failed', message: 'Batch stopped without publishing. Check storage and resume.' } });
+      if (!changed.modifiedCount) return true;
+    }
+    server.emit('importCommitted');
+    if (result?.project) {
+      io.to('user:' + result.owner).emit('changed', { project: result.project, revision: 1 });
     }
     return true;
   }

@@ -149,7 +149,11 @@ function schedule({ db, secret, server, log, interval = 60000, clock = () => new
       if (res.statusCode < 300) dirty = true;
     });
   }
+  // Workers commit independently of the HTTP response. Coalesce every
+  // acknowledgment into the existing polling cycle, including commits that
+  // arrive while a snapshot is already being captured.
   const changed = () => { dirty = true; };
+  server.on('engineeringCommitted', changed);
   server.on('importCommitted', changed);
   server.on('request', observe);
   const timer = setInterval(run, interval);
@@ -157,6 +161,7 @@ function schedule({ db, secret, server, log, interval = 60000, clock = () => new
   run(); // Catch up on cold starts, including after a missed UTC midnight.
   return async () => {
     clearInterval(timer);
+    server.off('engineeringCommitted', changed);
     server.off('importCommitted', changed);
     server.off('request', observe);
     await active;

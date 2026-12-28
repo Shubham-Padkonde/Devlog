@@ -22,7 +22,7 @@ const fence = job => ({
   project: job.project, repoId: job.repoId, installationId: job.installationId, active: true, generation: job.generation,
 });
 
-async function processOne(provider, io) {
+async function processOne(provider, io, committed) {
   // A crashed consumer leaves an expiring lease. The lease token fences it
   // from committing after another consumer has reclaimed the same delivery.
   const claim = await Delivery.findOneAndUpdate({
@@ -31,6 +31,9 @@ async function processOne(provider, io) {
     $set: { state: 'processing', lease: randomUUID(), availableAt: new Date(Date.now() + leaseMs) },
   }, { sort: { availableAt: 1, _id: 1 }, returnDocument: 'after' }).lean();
   if (!claim) return false;
+  // A lease and an attempt are durable even if the provider hangs. Keep
+  // signals outside retryable transactions and before socket side effects.
+  committed();
   const lock = { _id: claim._id, state: 'processing', lease: claim.lease };
   // Publish only a generic owner alert, never a repository identifier or
   // delivery payload. The lease and generation fence retries and disconnect.
@@ -38,18 +41,24 @@ async function processOne(provider, io) {
     const update = {
       $set: { state, message, availableAt: new Date(Date.now() + 1000 * seconds) }, $unset: { lease: 1 },
     };
-    if (state !== 'failed') return Delivery.updateOne(lock, update);
-    const recipient = await mongoose.connection.transaction(async session => {
+    if (state !== 'failed') {
+      const changed = await Delivery.updateOne(lock, update);
+      if (changed.modifiedCount) committed();
+      return;
+    }
+    const result = await mongoose.connection.transaction(async session => {
       const changed = await Delivery.updateOne(lock, update, { session });
       if (!changed.modifiedCount) return;
       const conn = await Connection.findOneAndUpdate({ ...fence(claim), 'rules.enabled': true },
         { $inc: { serial: 1 } }, { session, timestamps: false });
-      if (!conn) return;
-      if (!await Project.exists({ _id: conn.project, createdBy: conn.owner, members: conn.owner }).session(session)) return;
+      if (!conn || !await Project.exists({
+        _id: conn.project, createdBy: conn.owner, members: conn.owner,
+      }).session(session)) return {};
       await require('./notify').automation(claim, conn, session);
-      return conn.owner;
+      return { recipient: conn.owner };
     });
-    if (io && recipient) io.to('user:' + recipient).emit('inbox');
+    if (result) committed();
+    if (io && result?.recipient) io.to('user:' + result.recipient).emit('inbox');
   };
   if (claim.attempts >= attempts) {
     await finish('failed', 'The previous worker stopped. Retry limit reached.');
@@ -57,6 +66,7 @@ async function processOne(provider, io) {
   }
   const job = await Delivery.findOneAndUpdate(lock, { $inc: { attempts: 1 } }, { returnDocument: 'after' }).lean();
   if (!job) return true;
+  committed();
   try {
     const connection = await Connection.findOne(fence(job)).lean();
     if (!connection) {
@@ -72,10 +82,10 @@ async function processOne(provider, io) {
       return true;
     }
     const result = await mongoose.connection.transaction(async session => {
-      const current = await Connection.findOneAndUpdate({ ...fence(job), owner }, { $inc: { serial: 1 } },
-        { session, returnDocument: 'after' }).lean();
       const row = await Delivery.findOne(lock).session(session);
       if (!row) return;
+      const current = await Connection.findOneAndUpdate({ ...fence(job), owner }, { $inc: { serial: 1 } },
+        { session, returnDocument: 'after' }).lean();
       const project = current && await Project.findOne({
         _id: job.project, members: current.owner, createdBy: current.owner,
       }).session(session);
@@ -88,15 +98,18 @@ async function processOne(provider, io) {
       row.set({ state: outcome.state, message: outcome.message, lease: undefined });
       if (allowed && outcome.needsOwner) await require('./notify').automation(row, current, session);
       await row.save({ session });
-      return project && { project, moved: outcome.moved, needsOwner: outcome.needsOwner, conflict, serial: current.serial };
+      return { project, moved: outcome.moved, needsOwner: outcome.needsOwner, conflict, serial: current?.serial };
     }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
-    if (result?.conflict) {
+    if (!result) return true;
+    committed();
+    if (result.conflict) {
       // An unsuccessful read leaves the durable unverified state visible.
       // The owner may retry from the reconciliation control.
-      try { await head.confirm(provider, repo, job, owner, result.serial); }
-      catch { /* Never log private provider details or replay this event. */ }
+      try {
+        if (await head.confirm(provider, repo, job, owner, result.serial)) committed();
+      } catch { /* Never log private provider details or replay this event. */ }
     }
-    if (result && io) {
+    if (result.project && io) {
       const { project, moved } = result;
       const rooms = project.members.map(id => 'user:' + id);
       if (result.needsOwner) io.to('user:' + owner).emit('inbox');
@@ -123,7 +136,8 @@ async function processOne(provider, io) {
 
 function worker({ provider, io, server, enabled = true }) {
   let timer, current, closed = false;
-  const run = () => processOne(provider, io);
+  const committed = () => server?.emit('engineeringCommitted');
+  const run = () => processOne(provider, io, committed);
   function kick(wait = 0) {
     if (!enabled || closed || current || !provider.configured) return;
     clearTimeout(timer);

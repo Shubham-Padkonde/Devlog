@@ -41,15 +41,19 @@ async function confirm(provider, repo, job, owner, serial) {
     return;
   const current = await provider.access(owner, repo);
   if (current.fullName !== repo.fullName) return;
-  await mongoose.connection.transaction(async session => {
+  // Report the independent commit to the worker only after MongoDB
+  // acknowledges it. Expired access and stale fences leave no new evidence.
+  return mongoose.connection.transaction(async session => {
+    if (!await Project.exists({
+      _id: job.project, createdBy: owner, members: owner, viewers: { $ne: owner },
+    }).session(session)) return false;
     const conn = await Connection.findOneAndUpdate({
       project: job.project, repoId: job.repoId, generation: job.generation, installationId: job.installationId,
       owner, active: true, serial,
     }, { $inc: { serial: 1 } }, { session, timestamps: false });
-    if (!conn || !await Project.exists({
-      _id: job.project, createdBy: owner, members: owner, viewers: { $ne: owner },
-    }).session(session)) return;
+    if (!conn) return false;
     await Link.updateMany({ ...filter, headPending: true }, snapshotUpdate(snapshot, job.generation), { session });
+    return true;
   });
 }
 
