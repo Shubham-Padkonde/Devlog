@@ -28,6 +28,8 @@ One event may reference up to 40 distinct issue keys. One issue can show up to 2
 
 Disconnect disables rules and makes pending deliveries ineligible. Restoring a backup also disables connections and rules and stops uncommitted work. Committed history survives. A new connection needs fresh authorization and explicit rule activation. Credentials stay outside the recovery archive. Owner reconciliation reads current evidence for already linked pull requests. It cannot trigger a missed automation, create a deployment, or change the issue's workflow column.
 
+The webhook receipt can reach a checkpoint before the worker runs. [Scheduled snapshots](operations.md#small-render-workspace) also observe the later transaction and any independent head confirmation. The [restore regression](../devlog/server/test/worker-snapshots.test.js) checks a committed transition, history, an unblocked dependency alert and its delivery result without another HTTP write.
+
 ## Local verification
 
 From `devlog/server` with the standard test dependencies installed, run the isolated worker, API and benchmark cases.

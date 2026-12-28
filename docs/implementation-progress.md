@@ -1,5 +1,20 @@
 # DevLog implementation progress
 
+## Final stabilization · 28 December 2026
+
+**Development frozen after Milestone 6.** [Release readiness](release-readiness.md) · [Interview walkthrough](interview-walkthrough.md) · [Proposed PR](final-pull-request.md). The entries below this section describe their original checkpoints. Older counts, plans and backup versions are historical.
+
+The [reviewed checkpoint](https://github.com/Shubham-Padkonde/Devlog/actions/runs/52154689313) passed 280 checks. Two regressions were reproduced there with disposable data.
+
+| Correction | Before | Verification |
+| --- | --- | --- |
+| [Issue creation](https://github.com/Shubham-Padkonde/Devlog/commit/3b008ddbd6cadd67b6f2fbbb8cf273eb2d117d35) | Delaying the successful response across Back and reopen produced two keys, two issues, two creation events and two assignment notices. | Three [Chromium cases](../devlog/server/e2e/drafts.spec.js) cover a single intended creation, a distinct same-title creation, changed and reverted edits, and an unchanged retry after a lost response. Account and project scope remain in the authenticated tab. |
+| [Background checkpoints](https://github.com/Shubham-Padkonde/Devlog/commit/e3c0b1aada6a6832886918d53aab241d31a50cfc) | MongoDB could show a completed delivery while the newest scheduled checkpoint still contained a pending job. Five [regressions](../devlog/server/test/worker-snapshots.test.js) failed on the reviewed version. | All five and an idle control passed. The restored data contains the issue transition, two history rows, a dependency notification and the final result. A later head confirmation and committed failure records request checkpoints. Rollbacks leave no partial work. |
+
+[Application CI](https://github.com/Shubham-Padkonde/Devlog/actions/runs/52237909779) passed 203 server cases, 85 browser cases and the separate archive restore, 289 in total. The production build, lint, asset isolation and mock rollout and rollback passed. Local checks also included the opt-in axe and reflow case, the two-profile demo, and clean SIGTERM and SIGINT stops followed by encrypted restores. No new migration from `62a1908` is required. The current encrypted payload remains format 7 with 18 collections.
+
+Master was `7afdaf2` at review. PR #11 remained a draft from the older branch at `d78446b`. No PR was opened, modified or merged. No production, external participants or live GitHub App were involved. Check the host’s master deployment trigger before approving a merge.
+
 ## Starting point
 
 Inspected [master at 7afdaf2](https://github.com/Shubham-Padkonde/Devlog/tree/7afdaf2d8ad43b7716e371c3080bc717a10762b0) on 27 December 2026. All development and verification must use isolated fixtures. No production release or production data changes are authorized.
@@ -36,7 +51,7 @@ Run with Node 24 and server dependencies installed using `npm --prefix devlog/se
 
 [Server and Playwright logs](https://github.com/Shubham-Padkonde/Devlog/actions/runs/52067351779/job/160993952316) and [restore log](https://github.com/Shubham-Padkonde/Devlog/actions/runs/52067351779/job/160993952144) are the source. These are serial loopback timings under CI load. They do not estimate production throughput, network time or performance under concurrent traffic. Variation in dashboard timings between runs does not demonstrate an improvement.
 
-The primary Render service follows `master` automatically with `devlog/server` as root, `npm install` as build and `npm start` as start command. PR previews are disabled. Keep changes on the development branch until release authorization. The test and documentation change can be reverted without touching the database.
+At the baseline inspection the primary Render service followed `master` automatically with `devlog/server` as root, `npm install` as build and `npm start` as start command. PR previews were disabled. Keep changes on the development branch until release authorization. The test and documentation change can be reverted without touching the database.
 
 ## Milestone 1 · Trustworthy handoff · 27 December 2026
 
@@ -331,7 +346,7 @@ The local server suite passed 197 cases. The separate MongoDB Database Tools job
 
 First project creation and a visible saved issue took 3.055 seconds on a scripted run. The integrated Today endpoint returned its first page at 161.7 ms p95 across ten concurrent readers. Inbox page 1,201 examined 21 documents. The exact count scanned 25,001 index keys. The sprint summary still reached 1,149 ms p95 on the high-turnover fixture. See the [results](pilot-results.md) for baseline changes, outliers and the distinction between loopback automation and human task times.
 
-An extra audit found that the Dashboard extended 22 pixels beyond the viewport at 200% content zoom with the sidebar expanded. The new regression failed on 7fb2268 and passed after the totals, heading and toolbar started responding to available workspace width. The regular suite now contains 197 server, one archive and 82 Chromium cases. Check the [branch runs](https://github.com/Shubham-Padkonde/Devlog/actions?query=branch%3Adevelopment%2Ftrustworthy-handoff) for the latest result.
+An extra audit found that the Dashboard extended 22 pixels beyond the viewport at 200% content zoom with the sidebar expanded. The new regression failed on 7fb2268 and passed after the totals, heading and toolbar started responding to available workspace width. At `62a1908` the regular suite contained 197 server, one archive and 82 Chromium cases. Check the [branch runs](https://github.com/Shubham-Padkonde/Devlog/actions?query=branch%3Adevelopment%2Ftrustworthy-handoff) for the latest result.
 
 On a local repeat the first-login journey saved and reloaded its issue but the test timed out during server shutdown. The registration browser was outside the fixture that closed the team browsers. The fixture now also owns that browser and closes it before Socket.IO shuts down. All six repeats passed with two workers, unchanged timeouts and the same product assertions. Scripted registration through the saved board took 1.755 to 3.480 seconds in those repeats.
 

@@ -1,6 +1,6 @@
 # DevLog redesign review
 
-This is the original redesign record. For the subsequent permission model, ordering, discussion storage and measurements, see the [teamwork guide](teamwork.md) and [current progress](implementation-progress.md).
+This is the original redesign record. Its immediate invitations, two-role policy, embedded discussions and draft dismissal behavior describe that earlier build. See [current onboarding and Inbox](inbox.md) and [draft recovery](productivity.md) for the release behavior. For the subsequent permission model, ordering, discussion storage and measurements, see the [teamwork guide](teamwork.md) and [current progress](implementation-progress.md).
 
 The starting point was master at `2eac10a9995e5d71998ebdcdb266f0075f6454b1`. The main thing a team needs to do is open a project, find a task and move it without losing the change. I made the most recently created accessible project the default destination. New accounts start on the empty dashboard.
 
