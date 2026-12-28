@@ -14,8 +14,9 @@ function observe(req, res, next) {
   const stop = latency.startTimer();
   res.on('finish', () => {
     const group = req.originalUrl.split(/[/?]/)[2];
-    const mount = ['auth', 'projects', 'issues'].includes(group) ? '/api/' + group : '';
-    const route = req.route?.path ? mount + req.route.path : 'unmatched';
+    const mount = ['auth', 'projects', 'issues', 'imports'].includes(group) ? '/api/' + group : '';
+    const pattern = Array.isArray(req.route?.path) ? req.route.path.find(p => p === req.path) : req.route?.path;
+    const route = !pattern ? 'unmatched' : pattern.startsWith('/api/') ? pattern : mount + pattern;
     const labels = { method: req.method, route, status: res.statusCode };
     const seconds = stop(labels);
     log.info({ ...labels, seconds }, 'api');
@@ -124,6 +125,7 @@ async function runtime(io, url) {
     });
   }
   return {
+    redis,
     cache: circuit(redis),
     limit,
     ready,

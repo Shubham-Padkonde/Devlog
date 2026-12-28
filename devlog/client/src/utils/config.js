@@ -9,3 +9,8 @@ export const labels = ['Frontend', 'Backend', 'Design', 'Bug', 'Feature', 'DevOp
 export const pathFor = (p) => '/projects/' + p._id + '/board';
 export const dateText = (value) =>
   value && new Date(value + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+export function canEdit(project, user) {
+  const id = user?._id ?? user;
+  return !!project?.members.some((m) => (m._id ?? m) === id) && !project.viewers?.includes(id);
+}

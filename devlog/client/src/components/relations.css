@@ -1,0 +1,63 @@
+.relations {
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+}
+.relation-bar,
+.relation-row,
+.link-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.relation-bar,
+.relation-row {
+  justify-content: space-between;
+}
+.relation-bar {
+  flex-wrap: wrap;
+}
+.relation-row {
+  border-top: 1px solid var(--line);
+  padding-block-start: 10px;
+}
+.relation-row small {
+  display: block;
+  margin-bottom: 4px;
+}
+.relation-row a {
+  color: var(--active);
+  font-weight: 550;
+}
+.link-picker {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.link-picker select {
+  flex: 1 1 8rem;
+}
+.link-picker input {
+  flex: 2 1 12rem;
+  min-width: 0;
+}
+.link-options {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.link-choice {
+  width: 100%;
+  text-align: start;
+  border-radius: 8px;
+  padding: 9px;
+}
+.link-choice:hover,
+.link-choice:focus-visible {
+  background: var(--tint);
+  color: var(--active);
+}
+.link-choice svg,
+.relation-row button {
+  flex-shrink: 0;
+}

@@ -1,0 +1,24 @@
+.bulk-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 10px 18px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--tint);
+  font-size: 13px;
+}
+.bulk-tools strong { margin-right: auto; }
+.bulk-tools select { width: auto; max-width: 100%; font-size: 13px; }
+.bulk-preview {
+  list-style: none;
+  padding: 0;
+  max-height: 47dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.bulk-preview li { padding: 12px 0; border-top: 1px solid var(--line); }
+.bulk-preview span { display: block; margin-top: 4px; color: var(--sub); }
+.bulk-preview .bulk-failure { color: var(--danger); }

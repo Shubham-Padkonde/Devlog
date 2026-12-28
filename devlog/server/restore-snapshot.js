@@ -1,20 +1,39 @@
 // Offline recovery only. No implicit production URI, overwrites or automatic cutover.
-const { MongoClient, BSON } = require('mongoose').mongo;
+const { MongoClient } = require('mongoose').mongo;
 const { readFile } = require('node:fs/promises');
-const { open, names } = require('./services/snapshots');
+const { open } = require('./services/snapshots');
+const { names, decodeAndCheck, countsOf, createCollections } = require('./services/recovery');
 
-async function restore(target, archive, secret) {
-  const data = BSON.deserialize(await open(archive, secret), { promoteBuffers: true });
-  if (!/^devlog_restore_[a-z0-9_]+$/.test(target.databaseName) || target.databaseName === data.source)
+async function restore(target, archive, secret, { dryRun = false } = {}) {
+  const { records, source } = decodeAndCheck(await open(archive, secret));
+  if (dryRun) return countsOf(records);
+  if (!/^devlog_restore_[a-z0-9_]+$/.test(target.databaseName) || target.databaseName === source)
     throw Error('A new restore database is required');
   if ((await target.listCollections().toArray()).length) throw Error('Destination already exists');
-  for (const name of names) await target.createCollection(name);
+  // A copy may predate revocation. Preserve the invitation record, but never
+  // reopen pending access. Only the decoded destination copy is changed.
+  const now = new Date();
+  for (const project of records.projects) {
+    for (const invitation of project.invitations || []) {
+      if (invitation.expiresAt > now) invitation.expiresAt = now;
+    }
+  }
+  for (const row of records.notifications) {
+    if (row.kind === 'invitation' && row.expiresAt > now) row.expiresAt = now;
+  }
+  // Restoring a checkpoint must never publish pending work. Preserve staged
+  // rows and progress for an explicit resume after the operator reconciles.
+  for (const job of records.importjobs) {
+    if (job.state === 'queued' || job.state === 'processing') job.state = 'paused';
+  }
+  require('./services/recoverEngineering').isolate(records);
+  await createCollections(target);
   return target.client.withSession((session) =>
     session.withTransaction(
       async () => {
         const counts = {};
         for (const name of names) {
-          const docs = data.collections[name].map((row) => BSON.deserialize(row, { promoteValues: false }));
+          const docs = records[name];
           const collection = target.collection(name);
           if (docs.length) await collection.insertMany(docs, { session });
           counts[name] = await collection.countDocuments({}, { session });
@@ -30,12 +49,17 @@ async function restore(target, archive, secret) {
 if (require.main === module) {
   (async () => {
     const { RESTORE_URI, DEVLOG_BACKUP_KEY } = process.env;
-    const archive = (await readFile(process.argv[2], 'utf8')).trim();
-    const client = new MongoClient(RESTORE_URI);
+    const dryRun = process.argv[2] === '--dry-run';
+    if (process.argv.length !== (dryRun ? 4 : 3)) throw Error('Unexpected arguments');
+    const archive = (await readFile(process.argv.at(-1), 'utf8')).trim();
+    const client = dryRun ? null : new MongoClient(RESTORE_URI);
     try {
-      console.log(await restore(client.db(), archive, DEVLOG_BACKUP_KEY));
+      const counts = await restore(client?.db(), archive, DEVLOG_BACKUP_KEY, { dryRun });
+      // Emit a timestamp only after a successful commit. Keep the latest receipt
+      // in the recovery host's monitoring logs, never in the source database.
+      console.log(JSON.stringify(dryRun ? { dryRun, counts } : { recoveredAt: new Date(), counts }));
     } finally {
-      await client.close();
+      await client?.close();
     }
   })().catch(() => {
     console.error('Restore failed. Check the file, key and empty devlog_restore_ destination.');

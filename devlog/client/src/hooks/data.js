@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
-import { get, cache, refresh, synchronized, changed, revoke } from '../utils/api';
+import { get, cache, refresh, synchronized, changed, revoke, updateInbox, sessionMarker, clearPrivateQueries } from '../utils/api';
 
 export const Workspace = createContext(null);
 export const useWorkspace = () => useContext(Workspace);
@@ -52,8 +52,31 @@ export function useLive() {
       degraded = false;
       sync();
     });
+    socket.on('inbox', updateInbox);
+    socket.on('invitations', () => {
+      cache.invalidateQueries({ queryKey: ['invitations'] });
+      updateInbox();
+    });
     socket.on('changed', changed);
     socket.on('revoked', revoke);
+    // The notification carries a project ID only. Reauthorize each open
+    // panel independently, outside the persistent workspace query cache.
+    const recheck = project => window.dispatchEvent(new CustomEvent('devlog:engineering', { detail: project }));
+    socket.on('engineering', ({ project }) => recheck(project));
+    socket.on('revoked', project => recheck(project));
+    socket.on('connect', () => recheck());
+    socket.on('disconnect', () => recheck());
+    socket.on('resync', () => recheck());
+    socket.on('seen', () => cache.invalidateQueries({ queryKey: ['today'] }));
+    function onAccount(event) {
+      // Session cookies are shared across tabs. Remove the previous account's
+      // data before checking who is now signed in, even if the network fails.
+      if (event.key === sessionMarker) {
+        clearPrivateQueries();
+        cache.resetQueries({ queryKey: ['session'] });
+      }
+    }
+    window.addEventListener('storage', onAccount);
     window.addEventListener('online', online);
     window.addEventListener('offline', offline);
     // Retry a failed snapshot promptly. Periodically reconcile even a quiet
@@ -66,6 +89,7 @@ export function useLive() {
     }, 1000);
     return () => {
       clearInterval(timer);
+      window.removeEventListener('storage', onAccount);
       window.removeEventListener('online', online);
       window.removeEventListener('offline', offline);
       socket.removeAllListeners();
@@ -74,13 +98,14 @@ export function useLive() {
   }, []);
   return state === 'Syncing' && synced ? 'Live' : state;
 }
-export function useIssues(projectId, filters) {
+export function useIssues(projectId, filters, board = false, enabled = true) {
   return useInfiniteQuery({
-    queryKey: ['issues', projectId, filters],
+    queryKey: ['issues', projectId, filters, board],
+    enabled,
     queryFn: async ({ pageParam, signal }) => {
       try {
         return await get(
-          projectId ? '/issues' : '/issues/mine',
+          board ? '/issues/board' : projectId ? '/issues' : '/issues/mine',
           { projectId, ...filters, cursor: pageParam },
           signal
         );

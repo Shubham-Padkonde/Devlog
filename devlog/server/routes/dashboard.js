@@ -20,7 +20,7 @@ module.exports = async function dashboard(req, res) {
           { $match: { project: { $in: projects.map((p) => p._id) } } },
           {
             $group: {
-              _id: { project: '$project', status: '$status' },
+              _id: { project: '$project', status: { $ifNull: ['$category', '$status'] } },
               count: { $sum: 1 },
               mine: { $sum: { $cond: [{ $eq: ['$assignee', req.user._id] }, 1, 0] } },
             },

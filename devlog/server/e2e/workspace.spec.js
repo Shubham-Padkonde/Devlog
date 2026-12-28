@@ -66,6 +66,7 @@ test('all five new issue entry points persist, preserve drafts and reload', asyn
     const dialog = page.getByRole('dialog');
     const title = 'Browser issue ' + i;
     await field(dialog, 'Title').fill(title);
+    await dialog.getByText('Details', { exact: true }).click();
     await field(dialog, 'Assignee').selectOption({ label: 'Alex Morgan' });
     if (i === 0) {
       await page.route('**/api/issues', (r) => r.abort(), { times: 1 });
@@ -127,7 +128,7 @@ test('search, filter, sort, list, dark mode, invite and drawer on narrow screens
   await expect(first).toHaveAccessibleName(new RegExp(await first.locator('.priority').innerText(), 'i'));
   await button(page, 'Invite').click();
   await field(page, 'Account email').fill('leo@example.test');
-  await button(page, 'Add').click();
+  await button(page, 'Send invitation').click();
   await expect(page.locator('dialog')).toHaveCount(0);
   await page.getByRole('switch', { name: 'Dark mode' }).click();
   await expect(page.locator('[data-theme]')).toHaveAttribute('data-theme', 'dark');

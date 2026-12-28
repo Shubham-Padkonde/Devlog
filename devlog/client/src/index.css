@@ -549,6 +549,7 @@ footer small {
   height: 36px;
   padding: 0 10px 0 12px;
 }
+.create-key::after { content: 'C'; }
 .primary kbd {
   border-color: #ffffff44;
   background: #ffffff11;
@@ -1388,6 +1389,7 @@ select {
   white-space: pre-wrap;
   margin: 10px 0;
 }
+.modal fieldset,
 .drawer fieldset {
   display: grid;
   gap: 16px;
@@ -1574,16 +1576,6 @@ select {
     height: 58px;
     gap: 10px;
   }
-  .topbar kbd,
-  .bread > :not(strong),
-  .bread:before {
-    display: none;
-  }
-  .topbar .btn {
-    font-size: 12.5px;
-    padding: 0 10px;
-    gap: 4px;
-  }
   .page {
     padding-top: 16px;
   }
@@ -1708,10 +1700,6 @@ select {
   .page-heading {
     flex-wrap: wrap;
   }
-  .directory > .page-heading .search {
-    flex: 1 0 100%;
-    order: 1;
-  }
   .page-heading .search {
     width: auto;
     flex: 1;
@@ -1739,20 +1727,7 @@ select {
   .person small {
     font-size: 11px;
   }
-  .totals {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    row-gap: 20px;
-  }
-  .totals > div:nth-child(3) {
-    border: none;
-  }
-  .totals strong {
-    font-size: 23px;
-  }
-  .totals .status {
-    font-size: 13px;
-  }
+
   .dialog-body {
     padding: 19px;
     gap: 15px;
@@ -1779,4 +1754,149 @@ select {
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Keep the active column visible while paging or selecting cards. */
+.board {
+  grid-template-columns: repeat(var(--lanes, 4), minmax(215px, 1fr));
+  overflow-x: auto;
+  padding: 2px 2px 12px;
+}
+@media (max-width: 600px) {
+  .board { grid-template-columns: repeat(var(--lanes, 4), minmax(min(78vw, 295px), 1fr)); }
+}
+.column h2, .column .status, .column button { overflow-wrap: anywhere; min-width: 0; }
+.board-settings, .board-actions, .issue-labels, .card-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.board-settings { justify-content: space-between; margin: 14px 0 12px; }
+.board-settings .saved-views { margin: 0; }
+.board-actions { margin-left: auto; }
+.board-actions .btn { font-size: 13px; }
+.issue-details { padding: 10px 0; }
+.issue-details summary { cursor: pointer; color: var(--active); font-weight: 600; }
+.issue-details > *:not(summary) { margin-top: 14px; }
+.issue-labels { margin-block: 14px; }
+.issue-labels .btn { padding: 4px 9px; min-height: 30px; font-size: 13px; max-width: 100%; overflow-wrap: anywhere; }
+.issue-labels .btn[aria-pressed=true] { border-color: var(--active); background: var(--tint); color: var(--active); }
+.issue-labels > span { width: 100%; font-weight: 550; }
+.card-wrap { min-width: 0; }
+.card-wrap:has(> input) { display: grid; grid-template-columns: 22px minmax(0,1fr); gap: 4px; }
+.card-wrap > input { margin: 17px 0 0; width: 18px; height: 18px; accent-color: var(--active); }
+.card-wrap .row { width: 100%; }
+.card-tags { font-size: 12px; max-width: 100%; }
+.card-tags .tag, .properties .tag { white-space: normal; overflow-wrap: anywhere; }
+.card-tags strong, .wip { color: var(--active); }
+.wip { display:block; margin: 0 0 10px; }
+.lane-more { width: 100%; font-size: 13px; white-space: normal; }
+
+/* Respond to the space beside the sidebar, including text and page zoom. */
+.workspace { container-type: inline-size; }
+@container (max-width: 705px) {
+  .page .toolbar { flex-wrap: wrap; }
+  .page .controls { max-width: 100%; }
+  .page .controls .search { min-width: 0; flex: 1 1 auto; }
+  .page .row .card-tags { display: none; }
+  .topbar .command-trigger span { display: none; }
+}
+@container (max-width: 680px) {
+  .topbar kbd,
+  .bread > :not(strong),
+  .bread:before {
+    display: none;
+  }
+  .topbar .btn {
+    font-size: 12.5px;
+    padding: 0 10px;
+    gap: 4px;
+  }
+  .totals {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 20px;
+  }
+  .totals > div:nth-child(3) {
+    border: none;
+  }
+  .totals strong {
+    font-size: 23px;
+  }
+  .totals .status {
+    font-size: 13px;
+  }
+  .directory > .page-heading { flex-wrap: wrap; }
+  .directory > .page-heading .search { flex: 1 0 100%; order: 1; }
+}
+@media (min-width: 901px) {
+  @container (max-width: 600px) {
+    .topbar { gap: 8px; padding-inline: 12px; }
+    .totals > div { padding-inline: 16px; }
+  }
+}
+
+.issue-development summary {
+  cursor: pointer;
+  padding-block: 6px;
+}
+.issue-development summary::marker { color: var(--active); }
+.issue-development[open] summary { margin-bottom: 6px; }
+
+/* Shared workspace controls. Keep navigation reachable at narrow widths
+   and when the browser magnifies desktop pages. */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 12px;
+  z-index: 11;
+  padding: 12px 18px;
+  background: var(--surface);
+  color: var(--active);
+  border-radius: 8px;
+  transform: translateY(-170%);
+}
+.skip-link:focus { transform: translateY(0); }
+:focus-visible { outline-color: var(--active); }
+.page:focus { outline-offset: -3px; }
+.shortcut-setting, .command-back {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.shortcut-setting input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--active); }
+.draft-note, .connection-note {
+  font-size: 13px;
+  color: var(--active);
+  background: var(--tint);
+  padding: 10px 14px;
+  border-radius: 8px;
+}
+.connection-note { border-radius: 0; padding-inline: var(--gutter); }
+.dialog-body small { line-height: 1.5; }
+.modal .command-list { grid-template-columns: minmax(0, 1fr); }
+.modal .command-list span { min-width: 0; overflow-wrap: anywhere; }
+.dialog-body form, .dialog-body > * { min-width: 0; }
+@media (max-width: 900px) {
+  .menu-open aside { width: min(90vw, 280px); }
+  body:has(.menu-open) { overflow: hidden; }
+  .menu-open :is(nav a, nav button, .icon-btn), .topbar > button, .dialog-header .icon-btn { min-height: 40px; }
+  .menu-open .side-label { height: 40px; margin-block: 10px 4px; }
+  .side-label .icon-btn { min-width: 40px; }
+  .modal .btn, .drawer .btn, .issue-details summary { min-height: 38px; }
+  .modal .dialog-body { padding: 18px; }
+}
+@media (max-width: 460px) {
+  .topbar { gap: 7px; padding-inline: 10px; }
+  .topbar > small { max-width: 58px; font-size: 11px; }
+  .topbar > .btn { padding-inline: 8px; }
+  .topbar > .icon-btn { margin-left: 0; }
+  .dialog-body .field-grid { grid-template-columns: minmax(0, 1fr); }
+  .dialog-body .actions { flex-wrap: wrap; }
+}
+@media (max-height: 470px) {
+  .shell aside { overflow-y: auto; }
+  .side-content { min-height: 150px; }
 }

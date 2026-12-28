@@ -11,6 +11,7 @@
     "pretest": "node -e \"require('mongodb-memory-server-core').MongoBinary.getPath({ version: '8.0.12' })\"",
     "test": "node --test test/*.test.js",
     "e2e": "playwright test",
+    "migrate:discussions": "node migrate-discussions.js",
     "worker": "node backup.js"
   },
   "keywords": [],

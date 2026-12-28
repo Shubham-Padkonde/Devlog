@@ -11,6 +11,10 @@ if (process.env.OTEL_EXPORTER_OTLP_ENDPOINT) {
         '@opentelemetry/instrumentation-http': {
           ignoreIncomingRequestHook: (req) => req.url.includes('?'),
         },
+        // Repository paths are private. OAuth callbacks with query strings are excluded above.
+        '@opentelemetry/instrumentation-undici': {
+          ignoreRequestHook: req => ['https://github.com', 'https://api.github.com'].includes(String(req.origin)),
+        },
         '@opentelemetry/instrumentation-mongodb': { enhancedDatabaseReporting: false },
         '@opentelemetry/instrumentation-mongoose': { enabled: false },
         '@opentelemetry/instrumentation-ioredis': { enabled: false },

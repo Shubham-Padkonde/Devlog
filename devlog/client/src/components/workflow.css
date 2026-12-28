@@ -1,0 +1,48 @@
+.modal:has(.workflow) {
+  width: min(680px, calc(100% - 26px));
+}
+.workflow label,
+.workflow select,
+.workflow input {
+  min-width: 0;
+}
+.lane-control,
+.lane-retired {
+  display: grid;
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.lane-control small {
+  align-self: end;
+  line-height: 38px;
+}
+.lane-buttons {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.lane-buttons button:disabled {
+  opacity: 0.4;
+}
+.lane-retired {
+  grid-template-columns: minmax(0, 1fr) auto;
+  overflow-wrap: anywhere;
+}
+.workflow-tags {
+  font-size: 13px;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 625px) {
+  .lane-control {
+    grid-template-columns: minmax(0, 1fr) 108px;
+    padding-block: 10px;
+    border-top: 1px solid var(--line);
+  }
+  .lane-control small {
+    line-height: 1.5;
+    align-self: center;
+  }
+}

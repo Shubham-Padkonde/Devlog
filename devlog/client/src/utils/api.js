@@ -1,11 +1,15 @@
 import axios from 'axios';
+import toast from 'react-hot-toast';
 import { QueryClient } from '@tanstack/react-query';
 
 export const cache = new QueryClient({
   defaultOptions: { queries: { retry: false, staleTime: 20000, refetchOnWindowFocus: 'always' } },
 });
 const revisions = new Map();
-const workspace = { predicate: (q) => ['dashboard', 'issues', 'detail'].includes(q.queryKey[0]) };
+const workspace = {
+  predicate: (q) =>
+    ['dashboard', 'issues', 'detail', 'today', 'handoff', 'views', 'discovery', 'invitations', 'inbox'].includes(q.queryKey[0]),
+};
 export const api = axios.create({
   baseURL: '/api',
   withCredentials: true,
@@ -13,8 +17,15 @@ export const api = axios.create({
   headers: { 'X-DevLog': '1' },
 });
 
+// A random invalidation marker contains no identities, credentials or draft text.
+export const sessionMarker = 'devlog:session';
+export function sessionChanged() {
+  localStorage.setItem(sessionMarker, crypto.randomUUID());
+}
+
 export function clearPrivateQueries() {
   revisions.clear();
+  toast.remove();
   cache.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
 }
 
@@ -24,7 +35,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && !error.config.url.startsWith('/auth/')) {
       cache.cancelQueries({ queryKey: ['session'] });
       clearPrivateQueries();
-      cache.setQueryData(['session'], { user: null });
+      cache.setQueryData(['session'], { user: null, expired: true });
     }
     return Promise.reject(error);
   }
@@ -32,9 +43,16 @@ api.interceptors.response.use(
 
 export const message = (error) =>
   error?.response?.data?.message ||
-  (error.code === 'ECONNABORTED'
+  (!navigator.onLine ? 'Offline. Reconnect and try again.' : error.code === 'ECONNABORTED'
     ? 'The server took too long. Please retry.'
     : 'Could not connect. Please try again.');
+
+export function updateInbox() {
+  const filter = { queryKey: ['inbox'] };
+  cache.cancelQueries(filter);
+  cache.removeQueries({ ...filter, type: 'inactive' });
+  return cache.invalidateQueries(filter);
+}
 
 export function refresh() {
   // Cancel initial loads too. An older HTTP response must not win after a newer event.
@@ -44,11 +62,18 @@ export function refresh() {
 }
 
 function forgetProject(id) {
+  toast.remove();
   cache.removeQueries({
-    predicate: (q) => ['issues', 'detail', 'candidates'].includes(q.queryKey[0]) && q.queryKey[1] === id,
+    predicate: (q) =>
+      ['issues', 'detail', 'comment', 'candidates', 'handoff', 'command'].includes(q.queryKey[0]) && q.queryKey[1] === id,
   });
-  // My issues spans projects. Clear it before refetching, even if the retry fails.
-  cache.resetQueries({ predicate: (q) => q.queryKey[0] === 'issues' && !q.queryKey[1] });
+  // Cross-project lists, mentions and extra pages can still reference the
+  // former project. Drop all their results even if the refetch fails.
+  cache.resetQueries({
+    predicate: (q) =>
+      ['today', 'views', 'discovery', 'invitations', 'inbox', 'continuation'].includes(q.queryKey[0]) ||
+      (q.queryKey[0] === 'issues' && !q.queryKey[1]),
+  });
 }
 
 export function revoke(id, revision) {
@@ -73,19 +98,23 @@ export function changed({ project, revision }) {
 }
 
 export async function get(url, params, signal) {
-  const { data } = await api.get(url, { params, signal });
+  const privateSearch = (params?.q || params?.label) && /^\/issues(\/(mine|board))?$/.test(url);
+  const { data } = privateSearch
+    ? await api.post(url.replace('/issues', '/issues/query'), params, {signal})
+    : await api.get(url, { params, signal });
   signal?.throwIfAborted();
+  const roster = url === '/dashboard' && data.projects;
   const versions =
-    data.projects?.map((p) => [p._id, p.revision]) ??
+    (roster ? roster.map((p) => [p._id, p.revision]) : null) ??
     (data.projectRevision != null
       ? [[data.project, data.projectRevision]]
       : Object.entries(data.revisions || {}));
   for (const [id, revision] of versions) {
     if (revision < revisions.get(id)) throw Error('Outdated response');
   }
-  if (data.projects) {
+  if (roster) {
     const previous = cache.getQueryData(['dashboard'])?.projects || [];
-    for (const p of previous) if (!data.projects.some((next) => next._id === p._id)) forgetProject(p._id);
+    for (const p of previous) if (!roster.some((next) => next._id === p._id)) forgetProject(p._id);
   }
   for (const [id, revision] of versions) revisions.set(id, revision);
   return data;
@@ -100,7 +129,17 @@ export function synchronized() {
   return queries.every(({ state, queryKey }) => {
     if (state.status !== 'success' || state.fetchStatus !== 'idle' || state.isInvalidated) return false;
     const data = state.data;
-    if (queryKey[0] === 'detail') return data.projectRevision === revisions.get(data.project);
+    if (queryKey[0] === 'today') {
+      return (
+        projects.length === Object.keys(data.revisions).length &&
+        projects.every((p) => data.revisions[p._id] === p.revision)
+      );
+    }
+    // A single planning, report or release snapshot shares the board's
+    // invalidation scope but does not have infinite-query pages.
+    if (queryKey[0] === 'detail' || queryKey[0] === 'handoff' ||
+      (queryKey[0] === 'issues' && data.projectRevision != null))
+      return data.projectRevision === revisions.get(data.project);
     if (queryKey[0] === 'issues') {
       const loaded = data.pages[0]?.revisions;
       return (
@@ -150,12 +189,13 @@ export async function session({ signal }) {
     return current;
   } catch (error) {
     if (error.response?.status !== 401) throw error;
+    const expired = !!cache.getQueryData(['session'])?.user;
     clearPrivateQueries();
     const demo = import.meta.env.MODE === 'demo' && error.response.headers['x-devlog-demo'] === '1';
     if (demo && !sessionStorage.getItem('signedOut')) {
       const { data } = await api.post('/demo', {}, { signal });
       return { ...data, demo };
     }
-    return { user: null, demo };
+    return { user: null, demo, expired };
   }
 }

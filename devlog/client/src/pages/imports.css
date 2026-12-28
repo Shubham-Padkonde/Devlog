@@ -1,0 +1,208 @@
+.transfer {
+  max-width: 1010px;
+  margin: 4px auto 80px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.transfer h1 { margin: 12px 0 20px; font-size: clamp(24px, 3vw, 32px); letter-spacing: -.035em; }
+.transfer h2 { font-size: 19px; }
+.transfer h3 { font-size: 14px; }
+.transfer p, .transfer dt { color: var(--sub); }
+.transfer small { font-size: 13px; color: var(--sub); }
+.transfer p[role="alert"] { color: var(--danger); }
+.transfer .btn { max-width: 100%; white-space: normal; min-height: 38px; height: auto; }
+.transfer-link, .transfer-state, .transfer-steps li, .mapping-section summary,
+.transfer-actions small, .transfer-board h3, .transfer-history a span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.transfer-link { font-size: 14px; font-weight: 580; color: var(--active); }
+.transfer-link:hover, .transfer-history a:hover strong { text-decoration: underline; }
+.transfer-steps {
+  display: flex;
+  list-style: none;
+  padding: 0;
+  color: var(--sub);
+  font-size: 13px;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+.transfer-steps li { flex: 1; }
+.transfer-steps li:last-child { flex: none; }
+.transfer-steps li:not(:last-child)::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.transfer-steps li[aria-current] { color: var(--active); font-weight: 650; }
+.transfer-steps span {
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+}
+.transfer-steps li[aria-current] span { background: var(--primary); border-color: var(--primary); color: white; }
+.transfer-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  margin-bottom: 20px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: clamp(16px, 3vw, 30px);
+}
+.transfer fieldset, .transfer-report, .mapping {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+  border: none;
+  padding: 0;
+}
+.transfer summary { cursor: pointer; font-weight: 570; color: var(--ink); }
+.transfer summary:hover { color: var(--active); }
+.transfer-file {
+  display: flex;
+  background: var(--canvas);
+  border-radius: 12px;
+  border: 1px dashed color-mix(in srgb, var(--primary) 50%, var(--border));
+  padding: 18px;
+  gap: 15px;
+}
+.transfer-file > svg { margin-top: 2px; color: var(--active); flex: none; }
+.transfer-file > div { min-width: 0; flex: 1; }
+.transfer-file strong { font-size: 15px; display: block; }
+.transfer-file label {
+  display: block;
+  position: relative;
+  width: fit-content;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--active);
+  background: var(--tint);
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.transfer-file label:focus-within { outline: 2px solid var(--active); outline-offset: 2px; }
+.transfer-file input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  height: 100%;
+  cursor: pointer;
+}
+.transfer-origin { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.transfer-origin label { font-size: 14px; color: var(--ink); }
+.transfer-origin small { font-weight: 400; }
+.transfer-sample, .transfer-heading, .transfer-controls, .transfer-actions, .transfer-pages,
+.transfer-history a, .mapping-lane {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.transfer-heading, .transfer-history a { justify-content: space-between; }
+.transfer-guide summary { color: var(--active); }
+.transfer-guide p { margin-top: 9px; }
+.transfer-actions { padding-top: 18px; border-top: 1px solid var(--line); }
+.transfer-actions .primary { margin-inline-start: auto; }
+.transfer-history h2 { margin: 28px 0 10px; }
+.transfer-history a { padding: 15px 0; border-bottom: 1px solid var(--border); }
+.transfer-history small { display: block; }
+.transfer-history a span, .transfer-state { font-size: 13px; font-weight: 600; color: var(--active); }
+.mapping { gap: 10px; }
+.mapping-section { border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; }
+.mapping-section[open] { padding-bottom: 12px; }
+.mapping-section summary { display: flex; min-height: 48px; }
+.mapping-section summary .count { margin-inline-start: auto; }
+.mapping-section:not([open]) summary svg { transform: rotate(-90deg); }
+.mapping-section p { margin: 0 0 12px; }
+.mapping-section > .btn { margin-top: 12px; }
+.mapping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.mapping-row small { display: inline-block; min-width: 2em; font-variant-numeric: tabular-nums; }
+.mapping-row select, .mapping-row input:not(.search input) { font-size: 13px; padding: 7px 8px; }
+.mapping-locked { color: var(--sub); font-size: 13px; }
+.mapping-lane > * { flex: 1 1 130px; }
+.transfer-totals {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(98px, 1fr));
+  padding: 16px 18px;
+  background: var(--canvas);
+  border-radius: 10px;
+}
+.transfer-totals dd { font: 700 24px var(--title); margin-top: 4px; }
+.transfer-totals dt { font-size: 13px; }
+.transfer-callout { border-inline-start: 3px solid var(--active); padding: 10px 14px; background: var(--tint); }
+.transfer-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.transfer-board > div { min-width: 0; }
+.transfer-board article { padding: 12px; background: var(--canvas); border-radius: 10px; margin-top: 8px; }
+.transfer-board strong { display: block; margin: 3px 0; font-weight: 590; }
+.transfer-board .ticket { font-size: 12px; }
+.transfer-consent { display: flex; align-items: flex-start; color: var(--ink); gap: 9px; font-size: 14px; }
+.transfer-consent input[type="checkbox"] { flex: none; width: 18px; height: 18px; box-shadow: none; accent-color: var(--primary); }
+.transfer-facts > div, .transfer-row-detail dl > div { display: grid; grid-template-columns: 95px minmax(0, 1fr); gap: 8px; margin-block: 4px; }
+.transfer-controls input[type="search"] { flex: 1 1 200px; }
+.transfer-controls select { width: auto; }
+.transfer-rows { list-style: none; padding: 0; }
+.transfer-rows li {
+  display: grid;
+  grid-template-columns: minmax(0, 115px) minmax(0, 112px) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+.transfer-rows .ticket { display: block; white-space: normal; font-size: 13px; }
+.transfer-rows p { font-size: 13px; margin-top: 4px; }
+.transfer-rows small { display: block; }
+.transfer-flag { padding: 4px 8px; border-radius: 6px; font-weight: 600; font-size: 12px; background: var(--tint); color: var(--active); }
+.transfer-flag.rejected, .transfer-flag.conflict { background: color-mix(in srgb, var(--danger) 9%, transparent); color: var(--danger); }
+.transfer-flag.excluded, .transfer-flag.removed { background: var(--soft); color: var(--sub); }
+.transfer-result small { margin-top: 5px; }
+.transfer-row-detail dl, .transfer-row-detail blockquote { padding: 10px 12px; margin-top: 10px; border-radius: 8px; background: var(--canvas); font-size: 13px; }
+.transfer-row-detail p, .transfer-row-detail dd { white-space: pre-wrap; }
+.transfer-pages { margin-top: 10px; justify-content: flex-end; font-size: 13px; }
+/* The sidebar and zoom can make a desktop report narrower than a phone layout. */
+.transfer-report { container-type: inline-size; }
+.transfer-row-detail dd { margin-inline-start: 0; }
+@container (max-width: 560px) {
+  .transfer-rows li { grid-template-columns: minmax(0, 1fr) auto; }
+  .transfer-rows li > div:last-child { grid-column: 1 / -1; }
+  .transfer-result { text-align: end; }
+  .transfer-controls select { max-width: 100%; }
+}
+@container (max-width: 300px) {
+  .transfer-row-detail dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+@media (max-width: 680px) {
+  .transfer h2 { font-size: 17px; }
+  .transfer-origin { grid-template-columns: minmax(0, 1fr); }
+  .transfer-steps { justify-content: space-between; gap: 4px; font-size: 12px; }
+  .transfer-steps li { flex: none; flex-direction: column; gap: 4px; }
+  .transfer-steps li:not(:last-child)::after { display: none; }
+  .transfer-actions small { order: -1; flex-basis: 100%; }
+  .transfer-file { padding: 12px; gap: 10px; }
+  .transfer-file > svg { display: none; }
+  .mapping-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .transfer-board article { margin-top: 4px; padding: 10px; }
+  .transfer .btn { min-height: 42px; }
+  .transfer-pages { justify-content: space-between; }
+}

@@ -76,7 +76,9 @@ test('cold start, UTC rollover, authenticated download, restore and corruption c
   const today = date.toISOString().slice(0, 10);
   let now = new Date(+date - 86400000);
   const owner = await db.collection('users').insertOne({ name: 'Fixture owner' });
-  const project = await db.collection('projects').insertOne({ owner: owner.insertedId });
+  const project = await db.collection('projects').insertOne({
+    owner: owner.insertedId, createdBy: owner.insertedId, members: [owner.insertedId], revision: 0,
+  });
   for (const name of ['issues', 'sequences', 'receipts']) await db.createCollection(name);
   const { publicKey, token } = await identity();
   const api = request(express().use(backupRouter({ db, secret, target, keys: publicKey })));

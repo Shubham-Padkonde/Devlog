@@ -9,12 +9,13 @@ const { initSocket } = require('./socket/socket');
 const { verify } = require('./middleware/verifyToken');
 const auth = require('./routes/auth');
 
-async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clientDir = 'dist', backupRouter } = {}) {
+async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clientDir = 'dist', backupRouter, processImports = true, github, processEngineering = true } = {}) {
   const { origin, hops, production } = require('./services/config').configuration({
     ...process.env,
     REDIS_URL: redisUrl,
   });
   if (production && (mountFixtures || clientDir !== 'dist')) throw Error('Fixtures disabled');
+  if (github && process.env.NODE_ENV !== 'test') throw Error('GitHub fixtures disabled');
   const app = express();
   const server = http.createServer(app);
   const origins = [origin];
@@ -26,6 +27,8 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
   });
   initSocket(io);
   const rt = await runtime(io, redisUrl);
+  const provider = require('./services/githubProvider').createProvider({ origin, redis: rt.redis, github });
+  const engineering = require('./services/engineering').worker({ provider, io, server, enabled: processEngineering });
   if (hops) app.set('trust proxy', hops);
   server.requestTimeout = 20000;
   server.headersTimeout = 10000;
@@ -45,6 +48,9 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
     const ok = mongoose.connection.readyState === 1 && (await rt.ready());
     res.status(ok ? 200 : 503).json({ status: ok ? 'ok' : 'unavailable' });
   });
+  app.post('/api/github/webhook',
+    express.raw({ type: 'application/json', limit: '1mb', inflate: false }),
+    require('./routes/githubWebhook').webhook(provider, engineering, io));
   if (backupRouter) app.use('/api/backup/daily', backupRouter);
   app.get('/metrics', async (req, res) => {
     if (!process.env.METRICS_TOKEN || req.get('Authorization') !== 'Bearer ' + process.env.METRICS_TOKEN)
@@ -69,14 +75,32 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
 
   app.use(['/api/auth/login', '/api/auth/register'], rt.limit('auth', 20, 600000));
   app.use('/api/projects/:id/candidates', rt.limit('search', 45));
+  const queries = rt.limit('queries', 240);
   const writes = rt.limit('writes', 100);
   app.use('/api', (req, res, next) =>
-    ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? next() : writes(req, res, next)
+    ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? next()
+      : req.method === 'POST' && ['/search','/issues/query','/issues/query/mine','/issues/query/board'].includes(req.path)
+        ? queries(req,res,next) : writes(req, res, next)
   );
   mountFixtures?.(app);
   app.use('/api/auth', auth.router);
   app.use('/api', verify);
+  const integrations = require('./routes/engineering');
+  app.get('/api/github/callback', (req, res) => integrations.callback(provider, req, res, origin));
+  app.use('/api/projects/:id/engineering', integrations.router(provider));
+  const imports = require('./services/importWorker').worker(server, io, processImports);
+  app.use('/api/imports', rt.limit('imports', 240), require('./routes/imports')(imports));
+  app.get('/api/projects/:id/export', rt.limit('exports', 10), require('./routes/export'));
+  app.use('/api', require('./routes/discovery'));
   app.get('/api/dashboard', require('./routes/dashboard'));
+  const { today, seen, handoff } = require('./routes/today');
+  app.use('/api/inbox', require('./routes/inbox'));
+  app.get('/api/today', today);
+  app.post('/api/projects/:id/seen', seen);
+  app.get('/api/projects/:id/handoff', handoff);
+  app.use('/api/projects/:id/planning', require('./routes/planning'));
+  app.use('/api/projects/:id/releases', require('./routes/releases'));
+  app.get('/api/projects/:id/sprints/:sprint/report', require('./routes/sprintReport'));
   app.use('/api/projects', require('./routes/projects'));
   app.use('/api/issues', require('./routes/issues'));
   app.use('/api', (_req, res) => res.sendStatus(404));
@@ -96,7 +120,10 @@ async function createApp({ mountFixtures, redisUrl = process.env.REDIS_URL, clie
   return {
     app,
     server,
+    engineering,
     close: async () => {
+      await engineering.close();
+      await imports.close();
       await io.close();
       await rt.close();
     },

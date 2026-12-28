@@ -14,8 +14,16 @@ const Receipt = mongoose.model(
   })
 );
 
+const models = [
+  Issue, Project, User, Sequence, Receipt, require('../models/Notification'), require('../models/Activity'), require('../models/Review'),
+  require('../models/ImportJob'), require('../models/ImportRow'),
+  require('../models/SavedView'), require('../models/Comment'),
+  require('../models/Sprint'), require('../models/SprintFact'), require('../models/Release'),
+  ...Object.values(require('../models/Engineering')),
+];
+
 async function initialize({ allowBackfill = false } = {}) {
-  await Promise.all([Issue, Project, User, Sequence, Receipt].map((model) => model.init()));
+  await Promise.all(models.map((model) => model.init()));
   const hello = await mongoose.connection.db.admin().command({ hello: 1 });
   if (!hello.setName && hello.msg !== 'isdbgrid') throw Error('MongoDB replica set required');
   const indexes = await Issue.listIndexes();
@@ -53,4 +61,4 @@ async function nextNumber(session) {
   return 'DL-' + String(seq.counter).padStart(3, '0');
 }
 
-module.exports = { initialize, nextNumber, Receipt };
+module.exports = { initialize, nextNumber, Receipt, models };

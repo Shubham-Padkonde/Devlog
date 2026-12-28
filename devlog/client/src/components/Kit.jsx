@@ -1,4 +1,5 @@
-import { useRef, useEffect, useState } from 'react';
+import { available } from '../utils/shortcuts';
+import { useRef, useEffect, useLayoutEffect, useState } from 'react';
 import {
   Box,
   Layers,
@@ -14,7 +15,7 @@ import {
   UserRound,
   ArrowRight,
 } from 'lucide-react';
-import { priorities, statuses } from '../utils/config';
+import { priorities, statuses, labels } from '../utils/config';
 
 const icons = { layers: Layers, box: Box, phone: Smartphone, pen: PenTool, globe: Globe, bolt: Zap };
 export function ProjectIcon({ icon = 'layers', size = 17 }) {
@@ -67,9 +68,9 @@ export function Faces({ members, size = 30 }) {
   );
 }
 
-export function Status({ value, iconOnly }) {
+export function Status({ value, iconOnly, name }) {
   return (
-    <span className={'status ' + value} title={statuses[value]}>
+    <span className={'status ' + value} title={name || statuses[value]}>
       {value === 'backlog' ? (
         <CircleDashed size={17} strokeWidth={2.4} />
       ) : value === 'done' ? (
@@ -83,7 +84,7 @@ export function Status({ value, iconOnly }) {
           />
         </svg>
       )}
-      {!iconOnly && statuses[value]}
+      {!iconOnly && (name || statuses[value])}
     </span>
   );
 }
@@ -113,33 +114,39 @@ export function Priority({ value }) {
   );
 }
 export function Tag({ value }) {
-  return value && <span className={'tag tag-' + value}>{value}</span>;
+  return value && <span className={labels.includes(value) ? 'tag tag-' + value : 'tag'}>{value}</span>;
 }
-export function Modal({ label, close, children, drawer = false }) {
+export function Modal({ label, close, children, drawer = false, busy = false }) {
   const ref = useRef(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = ref.current;
+    const previous = document.activeElement;
     node.showModal();
     node.querySelector('[data-focus]')?.focus();
-    return () => node.close();
+    return () => {
+      node.close();
+      if (previous?.isConnected && previous !== document.body && document.activeElement === document.body)
+        previous.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog
       ref={ref}
       aria-label={label}
+      aria-busy={busy}
       className={drawer ? 'drawer' : 'modal'}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        if (!busy) close();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) close();
+        if (!busy && e.target === ref.current) close();
       }}
     >
       <div className="dialog-body">
         <header className="dialog-header">
           <h2>{label}</h2>
-          <button className="icon-btn" aria-label="Close" onClick={close}>
+          <button className="icon-btn" aria-label="Close" disabled={busy} onClick={close}>
             <X />
           </button>
         </header>
@@ -152,11 +159,7 @@ export function SearchField({ value, set, placeholder = 'Search issues', email =
   const ref = useRef(null);
   useEffect(() => {
     function focus(e) {
-      if (
-        e.key === '/' &&
-        !e.target.closest('input,textarea,select,dialog') &&
-        !document.querySelector('dialog[open]')
-      ) {
+      if (e.key === '/' && !e.shiftKey && available(e, true)) {
         e.preventDefault();
         ref.current?.focus();
       }
@@ -261,7 +264,7 @@ export function Conflicts({ editor, members = [] }) {
   function display(name, value) {
     if (name === 'assignee')
       return value ? members.find((m) => m._id === value)?.name || 'Former member' : 'Unassigned';
-    return value || 'Empty';
+    return (Array.isArray(value) ? value.join(', ') : value) || 'Empty';
   }
   return editor.conflicts.map((name) => (
     <section className="conflict" key={name} aria-label={'Resolve ' + name} aria-live="polite">

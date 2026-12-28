@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff } from 'lucide-react';
-import { cache, api, message, clearPrivateQueries } from '../utils/api';
+import { cache, api, message, clearPrivateQueries, sessionChanged } from '../utils/api';
 import { Logo } from '../components/Kit';
 import Twilight from '../components/Twilight';
 import './auth.css';
@@ -29,6 +29,7 @@ function AuthForm({ register, returnTo, demo }) {
       cache.cancelQueries({ queryKey: ['session'] });
       clearPrivateQueries();
       cache.setQueryData(['session'], data);
+      sessionChanged();
       navigate(returnTo, { replace: true });
     } catch (e) {
       setError(message(e));
@@ -59,6 +60,9 @@ function AuthForm({ register, returnTo, demo }) {
           Full name
           <input name="name" autoComplete="name" placeholder="Your full name" required maxLength={90} />
         </label>
+      )}
+      {!register && cache.getQueryData(['session'])?.expired && (
+        <p role="status">Your session ended. Sign in again to continue.</p>
       )}
       <label>
         Email

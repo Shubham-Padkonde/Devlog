@@ -1,0 +1,57 @@
+[aria-label="Discussion"] { display: grid; gap: 14px; }
+.mention-options,
+.mention-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mention-options {
+  margin-top: 10px;
+}
+.mention-options select {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+.mention-options .btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mention-options .primary {
+  margin-inline-start: auto;
+}
+.comment.mention-source {
+  background: var(--tint);
+  padding-inline: 12px;
+  border-inline-start: 3px solid var(--primary);
+}
+.mentioned,
+.mention-row a {
+  color: var(--active);
+  font-weight: 600;
+}
+.mention-row {
+  padding: 14px 20px;
+  justify-content: space-between;
+}
+.mention-row + .mention-row {
+  border-top: 1px solid var(--line);
+}
+.mention-row small {
+  display: block;
+  color: var(--sub);
+  margin-top: 4px;
+}
+.jira-origin {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.jira-origin summary { font-weight: 600; color: var(--active); cursor: pointer; }
+.jira-origin p, .jira-origin dl { margin-top: 10px; }
+.jira-origin dl { display: grid; grid-template-columns: 100px 1fr; gap: 6px 14px; }
+.jira-origin dl > div { display: contents; }
+.jira-origin dd { color: var(--ink); }
+.comment > svg { color: var(--sub); margin-inline: 5px; }
+.comment strong { overflow-wrap: anywhere; }
