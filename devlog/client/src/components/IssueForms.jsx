@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link2, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { useDraft, useDraftSave } from '../hooks/useDraft';
+import { useCreationDraft, useDraft, useDraftSave } from '../hooks/useDraft';
 import { when } from '../utils/handoff';
 import { useRecentIssue } from '../hooks/useToday';
 import { useWorkspace } from '../hooks/data';
@@ -146,20 +146,9 @@ export function CreateIssue({ initial, close }) {
     columns(p).find((c) => c.id === key)?.id ||
     columns(p).find((c) => c.category === 'backlog')?.id ||
     columns(p).find((c) => c.category !== 'done')?.id || '';
-  function read(p, status) {
-    const previous = drafts.create.get(p?._id);
-    return previous ? { ...previous, restored: true } : {
-      draft: { priority: 'medium', type: 'Task', status: firstStatus(p, status), title: '' },
-      send: requestKey(),
-    };
-  }
-  const [entry, show] = useState(() => read(project, initial.status));
-  const { draft, send, restored } = entry;
-  function update(name, value) {
-    const next = { ...entry, draft: { ...draft, [name]: value } };
-    drafts.create.set(projectId, next);
-    show(next);
-  }
+  const { draft, update, submit: submitDraft, restored, pending, error: saveError } = useCreationDraft(
+    drafts.create, projectId, project ? firstStatus(project, initial.p?._id === projectId ? initial.status : undefined) : ''
+  );
   const [busy, save] = useDraftSave(close);
   const [error, report] = useState('');
   useEffect(() => {
@@ -168,6 +157,7 @@ export function CreateIssue({ initial, close }) {
   if (!project) return null;
   function submit(e) {
     e.preventDefault();
+    if (pending) return;
     if (!navigator.onLine) return report('Offline. Your draft is here. Reconnect, then choose Create issue again.');
     if (!draft.status) return report('Choose a status or ask the owner to add an open column in Workflow.');
     if (!columns(project).some(c => c.id === draft.status))
@@ -177,12 +167,7 @@ export function CreateIssue({ initial, close }) {
     if (!draft.title.trim()) return report('A title is required.');
     report('');
     save(
-      async () => {
-        const saved = await send('post', '/issues', { ...draft, projectId, assignee: draft.assignee || null });
-        if (!saved?._id) throw Error();
-        if (drafts.create.get(projectId)?.draft === draft) drafts.create.delete(projectId);
-        return saved;
-      },
+      submitDraft,
       (saved) => {
         localStorage.setItem(recentKey, projectId);
         close();
@@ -205,7 +190,6 @@ export function CreateIssue({ initial, close }) {
                 const next = projects.find(p => p._id === e.target.value);
                 select(next._id);
                 report('');
-                show(read(next));
               }}
             >
               {projects.map((p) => (
@@ -227,14 +211,14 @@ export function CreateIssue({ initial, close }) {
           />
           {restored && <p className="draft-note" role="status">Draft restored for this project.</p>}
           <small>Close or press Esc to keep a draft in this tab. Cancel discards it.</small>
-          <DraftStatus busy={busy} />
-          {error && <p role="alert">{error}</p>}
+          <DraftStatus busy={busy || pending} />
+          {(error || saveError) && <p role="alert">{error || saveError}</p>}
           <div className="actions">
-            <button className="btn" type="button" onClick={() => { drafts.create.delete(projectId); close(); }}>
+            <button className="btn" type="button" disabled={pending} onClick={() => { drafts.create.delete(projectId); close(); }}>
               Cancel
             </button>
-            <button className="btn primary" disabled={busy || !project}>
-              {busy ? 'Saving…' : 'Create issue'}
+            <button className="btn primary" disabled={busy || pending || !project}>
+              {busy || pending ? 'Saving…' : 'Create issue'}
             </button>
           </div>
         </fieldset>

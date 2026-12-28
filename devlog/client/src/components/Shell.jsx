@@ -22,6 +22,7 @@ import {
   Menu,
 } from 'lucide-react';
 import { Workspace, useLive } from '../hooks/data';
+import { creationDrafts } from '../hooks/useDraft';
 import { available } from '../utils/shortcuts';
 import { api, get, cache, clearPrivateQueries, revoke, sessionChanged } from '../utils/api';
 import { canEdit, pathFor } from '../utils/config';
@@ -59,7 +60,7 @@ export default function Shell({ user, toggle, dark }) {
   const content = useRef(null);
   const shortcutsKey = 'shortcuts:' + user._id;
   const [shortcuts, setShortcuts] = useState(() => localStorage.getItem(shortcutsKey) !== 'off');
-  const [drafts] = useState(() => ({ create: new Map(), edit: new Map() }));
+  const [drafts] = useState(() => ({ create: creationDrafts(), edit: new Map() }));
   const recentKey = 'lastProject:' + user._id;
   useLayoutEffect(() => {
     if (!menu) return;

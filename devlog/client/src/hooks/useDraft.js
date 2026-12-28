@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation } from 'react-router-dom';
+import { message, requestKey } from '../utils/api';
 
 // A second submit can arrive before React paints disabled controls. Only the
 // mounted form that began this save may consume its reply.
@@ -35,6 +36,77 @@ export function useDraftSave(closeOnNavigate) {
     }
   }
   return [busy, save];
+}
+
+// The authenticated shell owns these entries. A replacement dialog observes the
+// same pending operation even if Back unmounted the form that submitted it.
+export function creationDrafts() {
+  const entries = new Map();
+  const listeners = new Set();
+  function set(id, entry) {
+    if (entry) entries.set(id, entry);
+    else entries.delete(id);
+    for (const notify of listeners) notify();
+  }
+  return {
+    keys: () => entries.keys(),
+    get: id => entries.get(id),
+    set,
+    delete: id => set(id, null),
+    subscribe(notify) {
+      listeners.add(notify);
+      return () => listeners.delete(notify);
+    },
+  };
+}
+
+// Match the API trim rules and include empty controls so edit-then-undo
+// produces the same payload and keeps a lost response retryable.
+function creationBody(projectId, draft) {
+  return { ...draft, projectId, title: draft.title.trim(), description: draft.description.trim() };
+}
+
+export function useCreationDraft(store, id, status) {
+  const [editor] = useState(() => Symbol());
+  const entry = useSyncExternalStore(store.subscribe, () => store.get(id));
+  const draft = entry?.draft || {
+    title: '', description: '', status, priority: 'medium', type: 'Task', assignee: null, due: '', labels: [],
+  };
+  function update(name, value) {
+    const current = store.get(id) || { draft, editor };
+    store.set(id, { ...current, draft: { ...current.draft, [name]: value }, error: '' });
+  }
+  async function submit() {
+    if (!entry || entry.pending || entry !== store.get(id)) throw Error('Draft changed');
+    const body = creationBody(id, draft);
+    const send = entry.send || requestKey();
+    store.set(id, { ...entry, send, pending: true, error: '' });
+    let saved;
+    let error;
+    try {
+      saved = await send('post', '/issues', body);
+      if (!saved?._id) throw Error('Missing issue confirmation');
+      return saved;
+    } catch (err) {
+      error = message(err);
+      throw err;
+    } finally {
+      const current = store.get(id);
+      // Cancellation or loss of access may have removed the whole draft.
+      // Only settle the operation that still owns this project slot.
+      if (current?.send === send) {
+        const latest = creationBody(id, current.draft);
+        const unchanged = Object.keys(body).every(key => equal(body[key], latest[key]));
+        if (saved?._id && unchanged) store.delete(id);
+        else store.set(id, { ...current, pending: false, error: unchanged ? error : '' });
+      }
+    }
+  }
+  return {
+    draft, update, submit, pending: entry?.pending,
+    restored: entry && entry.editor !== editor,
+    error: entry?.error,
+  };
 }
 
 // Keep a snapshot for each field from the moment it became dirty. Untouched
